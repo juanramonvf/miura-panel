@@ -2,7 +2,7 @@
 """Acceso administrativo exclusivamente por HTTPS y con sesión autenticada.
 
 Las operaciones de alto privilegio solo están disponibles mediante unidades
-systemd y entradas sudoers con argumentos EXACTOS. Nunca ejecuta shell arbitraria.
+systemd y un socket local de acción fija. Nunca ejecuta comandos arbitrarios.
 """
 import base64
 import collections
@@ -12,6 +12,7 @@ import smtplib
 import contextlib
 from http.cookies import SimpleCookie
 import hashlib
+import grp
 import hmac
 import ipaddress
 import json
@@ -19,6 +20,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import socketserver
 import ssl
 import subprocess
@@ -34,13 +36,14 @@ def rooted(path):
     path=Path(path)
     return ROOT_PREFIX/str(path).lstrip('/') if ROOT_PREFIX else path
 
-sys.path.insert(0, str(rooted('/usr/local/sbin')))
+WEB=rooted('/var/www/server-dashboard')
+sys.path.insert(0, str(WEB))
 import importlib.util
-spec=importlib.util.spec_from_file_location('sep_live',str(rooted('/usr/local/sbin/server-dashboard-live.py')))
+spec=importlib.util.spec_from_file_location('sep_live',str(WEB/'live.py'))
 live=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(live)
 live.ADMIN_MODE=True
-fleet_spec=importlib.util.spec_from_file_location('sep_admin_fleet',str(rooted('/usr/local/sbin/sep-admin-fleet.py')))
+fleet_spec=importlib.util.spec_from_file_location('sep_admin_fleet',str(WEB/'admin-fleet.py'))
 fleet=importlib.util.module_from_spec(fleet_spec)
 fleet_spec.loader.exec_module(fleet)
 
@@ -49,7 +52,6 @@ CONFIG=rooted('/etc/server-dashboard.conf')
 ROOT=rooted('/var/lib/spanish-empire-panel-admin')
 KEY=ROOT/'id_ed25519'
 KNOWN=ROOT/'known_hosts'
-WEB=rooted('/var/www/server-dashboard')
 ACCOUNT=ROOT/'account.json'
 SMTP=ROOT/'smtp.json'
 RESET=ROOT/'password-reset.json'
@@ -85,6 +87,7 @@ last_job_launch=[0.0]
 RESET_RATE=collections.defaultdict(list)
 # Solo equipos SSH previamente vinculados y con huella conocida, sin sondeos arbitrarios.
 VERSION_SCAN={'state':'idle','items':{},'hosts':[],'at':0.0}
+TEST_UPDATE_ROUTE='/__miura_test_update__/'
 
 
 
@@ -259,8 +262,40 @@ def sudo_exact(*args):
     p=subprocess.run(['/usr/bin/sudo','-n',*args],capture_output=True,text=True,timeout=15)
     if p.returncode:raise ValueError((p.stderr or p.stdout)[-450:] or 'Acción no autorizada')
 
+def trigger_local_update():
+    """Ask the fixed root-owned systemd socket helper to start the one update unit."""
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+        client.settimeout(5)
+        client.connect('/run/server-dashboard-admin-update/trigger.sock')
+        client.sendall(b'START\n')
+        client.shutdown(socket.SHUT_WR)
+        response=client.recv(32)
+    if response != b'OK\n':
+        raise ValueError('No se pudo iniciar la actualización local')
+
 
 class Handler(live.Handler):
+    def _test_update_fixture(self, route):
+        """Opt-in read-only fixture endpoint; absent from production by default."""
+        if BIND != '127.0.0.1' or web_conf.get('DASHBOARD_TEST_UPDATE_FIXTURE_DIR') != '/var/lib/server-dashboard/test-update-fixture':
+            return None
+        if self.path != route or route not in (TEST_UPDATE_ROUTE+'stable.json',
+                TEST_UPDATE_ROUTE+'installer.sh', TEST_UPDATE_ROUTE+'installer-redirect',
+                TEST_UPDATE_ROUTE+'installer-slow'):
+            return None
+        root=Path('/var/lib/server-dashboard/test-update-fixture')
+        try:
+            rst=root.lstat()
+            path=root/'stable.json' if route.endswith('stable.json') else root/'installer.sh'
+            st=path.lstat()
+        except OSError:return None
+        if not root.is_dir() or root.is_symlink() or rst.st_uid!=0 or rst.st_gid!=grp.getgrnam('sep-admin').gr_gid or rst.st_mode&0o027:
+            return None
+        limit=65536 if path.name=='stable.json' else 8*1024*1024
+        if not path.is_file() or path.is_symlink() or st.st_uid!=0 or st.st_gid!=grp.getgrnam('sep-admin').gr_gid or st.st_mode&0o027 or st.st_size>limit:
+            return None
+        return path, route.endswith('installer-redirect'), route.endswith('installer-slow')
+
     def _demo_blocked(self):
         if dashboard_mode() != 'demo':
             return False
@@ -342,6 +377,26 @@ class Handler(live.Handler):
     def do_GET(self):
         if self._demo_blocked():return
         path=self.path.split('?',1)[0]
+        fixture=self._test_update_fixture(path)
+        if fixture is not None:
+            fixture_path, redirect, slow=fixture
+            if redirect:
+                self.send_response(302)
+                self.send_header('Location','https://127.0.0.1:8767/__miura_test_update__/installer.sh')
+                self.send_header('Cache-Control','no-store')
+                self.send_header('Content-Length','0')
+                self.end_headers();return
+            data=fixture_path.read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type','application/json' if fixture_path.name=='stable.json' else 'application/octet-stream')
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Content-Length',str(len(data)))
+            self.end_headers()
+            if slow:
+                for offset in range(0,len(data),32768):
+                    self.wfile.write(data[offset:offset+32768]);self.wfile.flush();time.sleep(0.02)
+            else:self.wfile.write(data)
+            return
         token,s=self._session()
         if path=='/login':
             if s:
@@ -727,7 +782,8 @@ class Handler(live.Handler):
                     for unit in units.values():
                         if status_of_unit(unit).get('ActiveState') in ('activating','active','reloading'):
                             raise ValueError('Ya existe una comprobación o actualización en curso')
-                    sudo_exact('/usr/bin/systemctl','start','--no-block',units[action])
+                    if action=='update-local':trigger_local_update()
+                    else:sudo_exact('/usr/bin/systemctl','start','--no-block',units[action])
                     # Una comprobación global debe refrescar también el estado usado por la cabecera principal.
                     if action=='check':
                         try:sudo_exact('/usr/bin/systemctl','start','--no-block','server-dashboard-update-check.service')

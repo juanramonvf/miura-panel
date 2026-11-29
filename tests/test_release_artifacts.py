@@ -27,7 +27,7 @@ EXPECTED_PAYLOAD = {
     "admin-reset.html", "sep-logo.png", "collect.py", "live.py",
     "admin-web.py", "admin-setup.py", "admin-fleet.py", "fleet.py",
     "fleet-docker.py", "fleet-receiver.py", "docker-action.py",
-    "docker-updates.py", "update.py",
+    "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py",
 }
 # This is the v1.0.34 stable main commit, kept fixed so future main updates
 # cannot silently stop testing compatibility with already-installed panels.
@@ -340,11 +340,44 @@ class ReleaseArtifactTests(unittest.TestCase):
 
                 module.MODE = "normal"
                 module.ADMIN_MODE = False
+                for path in ("/live.py", "/admin-web.py", "/admin-fleet.py"):
+                    with self.subTest(runtime_source=path):
+                        request = urllib.request.Request(base + path)
+                        with self.assertRaises(urllib.error.HTTPError) as error:
+                            urllib.request.urlopen(request, timeout=3)
+                        self.assertEqual(error.exception.code, 404)
                 self.assertEqual(post_status("/api/docker-action"), 403)
             finally:
                 server.shutdown()
                 server.server_close()
                 thread.join(timeout=3)
+
+
+    def test_systemd_runtime_entrypoints_exist_in_group_readable_app_tree(self):
+        with tempfile.TemporaryDirectory(prefix="miura-runtime-tree-") as temp:
+            prefix = pathlib.Path(temp) / "root"
+            self.run_installer(prefix, "--demo")
+            web = prefix / "var/www/server-dashboard"
+            for name in ("live.py", "collect.py", "admin-web.py", "admin-fleet.py"):
+                path = web / name
+                self.assertTrue(path.is_file(), f"missing runtime entrypoint: {name}")
+                self.assertEqual(path.stat().st_mode & 0o007, 0)
+
+    def test_upgrade_migrates_exact_legacy_admin_unit_with_restrictive_0640_mode(self):
+        with tempfile.TemporaryDirectory(prefix="miura-admin-unit-upgrade-") as temp:
+            prefix = pathlib.Path(temp) / "root"
+            self.run_installer(prefix, "--normal")
+            unit = prefix / "etc/systemd/system/server-dashboard-admin.service"
+            legacy = unit.read_text(encoding="utf-8").replace(
+                "ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-web.py",
+                "ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin.py",
+            )
+            unit.write_text(legacy, encoding="utf-8")
+            unit.chmod(0o640)
+            self.run_installer(prefix, "--upgrade")
+            self.assertIn("ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-web.py\n",
+                          unit.read_text(encoding="utf-8"))
+            self.assertEqual(unit.stat().st_mode & 0o777, 0o644)
 
 
 if __name__ == "__main__":

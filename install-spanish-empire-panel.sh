@@ -17,6 +17,10 @@ ADMIN_STATE_REL='var/lib/spanish-empire-panel-admin'
 ADMIN_UNIT_REL='etc/systemd/system/server-dashboard-admin.service'
 ADMIN_DROPIN_REL='etc/systemd/system/server-dashboard-admin.service.d'
 ADMIN_DROPIN_FILE_REL="$ADMIN_DROPIN_REL/miura-preferences.conf"
+CREATED_USER=0
+CREATED_ADMIN_GROUP=0
+CREATED_READ_GROUP=0
+CREATED_PREFS_GROUP=0
 BACKUP_REL='var/backups/server-dashboard'
 LEGACY_ADMIN_ALIAS_REL='usr/local/sbin/miura-panel-admin-setup'
 LEGACY_ADMIN_TARGET_REL='usr/local/sbin/spanish-empire-panel-admin-setup'
@@ -160,12 +164,12 @@ import pathlib, shutil, sys, tarfile
 allowed = {
     'version.json', 'index.html', 'admin.html', 'admin-login.html', 'admin-reset.html', 'sep-logo.png',
     'collect.py', 'live.py', 'admin-web.py', 'admin-setup.py', 'admin-fleet.py', 'fleet.py',
-    'fleet-docker.py', 'fleet-receiver.py', 'docker-action.py', 'docker-updates.py', 'update.py',
+    'fleet-docker.py', 'fleet-receiver.py', 'docker-action.py', 'docker-updates.py', 'update.py', 'miura-uninstall.py', 'admin-update-trigger.py',
 }
 dest = pathlib.Path(sys.argv[2])
 with tarfile.open(sys.argv[1], 'r:gz') as bundle:
     members = bundle.getmembers()
-    if len(members) > 18:
+    if len(members) > 20:
         raise SystemExit('Carga autocontenida rechazada: demasiados miembros')
     found = set()
     source_dirs = 0
@@ -352,6 +356,7 @@ assert_safe_leaf "$(root_path "$ADMIN_DROPIN_FILE_REL")"
 for rel in \
   usr/local/sbin/server-dashboard-collect.py usr/local/sbin/server-dashboard-live.py \
   usr/local/sbin/server-dashboard-admin.py usr/local/sbin/miura-panel-admin-setup \
+  usr/local/sbin/server-dashboard-admin-update-trigger \
   usr/local/sbin/sep-admin-fleet.py usr/local/sbin/miura-panel-fleet \
   usr/local/sbin/miura-panel-fleet-docker usr/local/sbin/spanish-empire-panel-fleet-receiver \
   usr/local/sbin/server-dashboard-docker-action.py usr/local/sbin/server-dashboard-docker-updates.py \
@@ -360,7 +365,10 @@ for rel in \
   etc/systemd/system/server-dashboard-web.service \
   etc/systemd/system/server-dashboard-collector.service \
   etc/systemd/system/server-dashboard-collector.timer \
-  etc/systemd/system/server-dashboard-admin.service; do
+  etc/systemd/system/server-dashboard-admin.service \
+  etc/systemd/system/server-dashboard-admin-local-update.service \
+  etc/systemd/system/server-dashboard-admin-update-trigger.socket \
+  'etc/systemd/system/server-dashboard-admin-update-trigger@.service'; do
   assert_safe_managed_leaf "$(root_path "$rel")"
 done
 ADMIN_UNIT_PRESENT=0
@@ -384,7 +392,8 @@ if ((ADMIN_UNIT_PRESENT)); then
     if [[ -f "$candidate" && ! -L "$candidate" ]] && \
        grep -Fqx 'User=sep-admin' "$candidate" && \
        grep -Fqx 'Group=sep-admin' "$candidate" && \
-       grep -Fqx 'ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin.py' "$candidate" && \
+       { grep -Fqx 'ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin.py' "$candidate" || \
+         grep -Fqx 'ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-web.py' "$candidate"; } && \
        grep -Fqx 'ProtectSystem=strict' "$candidate" && \
        grep -Fqx 'ReadWritePaths=/var/lib/server-dashboard/preferences' "$candidate"; then
       ADMIN_UNIT_MANAGED=1
@@ -414,10 +423,12 @@ fi
 if [[ -z "$ROOT_PREFIX" ]] && ! getent group server-dashboard-prefs >/dev/null; then
   command -v groupadd >/dev/null || fail 'Falta groupadd para crear el grupo server-dashboard-prefs'
   groupadd --system server-dashboard-prefs || fail 'No se pudo crear el grupo server-dashboard-prefs'
+  CREATED_PREFS_GROUP=1
 fi
 if [[ -z "$ROOT_PREFIX" ]] && ! getent group "$READ_GROUP" >/dev/null; then
   command -v groupadd >/dev/null || fail "Falta groupadd para crear el grupo $READ_GROUP"
   groupadd --system "$READ_GROUP" || fail "No se pudo crear el grupo $READ_GROUP"
+  CREATED_READ_GROUP=1
 fi
 if [[ -z "$ROOT_PREFIX" ]]; then
   PREFS_GROUP_ENTRY="$(getent group server-dashboard-prefs)" || fail 'No se encuentra el grupo server-dashboard-prefs'
@@ -433,6 +444,7 @@ if [[ -z "$ROOT_PREFIX" ]]; then
   if ! getent group "$ADMIN_GROUP" >/dev/null; then
     command -v groupadd >/dev/null || fail "Falta groupadd para crear el grupo $ADMIN_GROUP"
     groupadd --system "$ADMIN_GROUP" || fail "No se pudo crear el grupo $ADMIN_GROUP"
+    CREATED_ADMIN_GROUP=1
   fi
   ADMIN_GROUP_ENTRY="$(getent group "$ADMIN_GROUP")" || fail "No se encuentra el grupo $ADMIN_GROUP"
   ADMIN_GID="$(cut -d: -f3 <<< "$ADMIN_GROUP_ENTRY")"
@@ -443,6 +455,7 @@ if [[ -z "$ROOT_PREFIX" ]]; then
     useradd --system --no-create-home --gid "$ADMIN_GROUP" \
       --home-dir "/$ADMIN_STATE_REL" --shell /usr/sbin/nologin "$ADMIN_USER" ||
       fail "No se pudo crear la cuenta de servicio $ADMIN_USER"
+    CREATED_USER=1
   fi
   ADMIN_PASSWD_ENTRY="$(getent passwd "$ADMIN_USER")" || fail "No se encuentra la cuenta $ADMIN_USER"
   ADMIN_UID="$(cut -d: -f3 <<< "$ADMIN_PASSWD_ENTRY")"
@@ -712,6 +725,10 @@ managed = {
     'etc/systemd/system/server-dashboard-collector.service',
     'etc/systemd/system/server-dashboard-collector.timer',
     'etc/systemd/system/server-dashboard-admin.service',
+    'etc/systemd/system/server-dashboard-admin-local-update.service',
+    'etc/systemd/system/server-dashboard-admin-update-trigger.socket',
+    'etc/systemd/system/server-dashboard-admin-update-trigger@.service',
+    'etc/sudoers.d/server-dashboard-admin-update',
     'usr/local/sbin/server-dashboard-collect.py',
     'usr/local/sbin/server-dashboard-live.py',
     'usr/local/sbin/server-dashboard-admin.py',
@@ -724,6 +741,8 @@ managed = {
     'usr/local/sbin/server-dashboard-docker-action.py',
     'usr/local/sbin/server-dashboard-docker-updates.py',
     'usr/local/sbin/spanish-empire-panel-update',
+    'usr/local/sbin/server-dashboard-admin-update-trigger',
+    'usr/local/sbin/miura-panel-uninstall',
 }
 with tempfile.TemporaryDirectory(prefix='miura-rollback-') as temp_name:
     stage = pathlib.Path(temp_name)
@@ -893,9 +912,14 @@ PY
          [[ -f "$(root_path lib/systemd/system/server-dashboard-admin.service)" ]]; } &&
        [[ -s /etc/spanish-empire-panel/admin.json &&
           -s /etc/spanish-empire-panel/admin.crt && -s /etc/spanish-empire-panel/admin.key ]]; then
+      if [[ -f "$(root_path etc/systemd/system/server-dashboard-admin-update-trigger.socket)" ]]; then
+        systemctl enable server-dashboard-admin-update-trigger.socket
+        systemctl restart server-dashboard-admin-update-trigger.socket
+      fi
       systemctl enable --now server-dashboard-admin.service
       systemctl restart server-dashboard-admin.service
     else
+      systemctl disable --now server-dashboard-admin-update-trigger.socket >/dev/null 2>&1 || true
       systemctl disable --now server-dashboard-admin.service >/dev/null 2>&1 || true
     fi
   elif [[ -n "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
@@ -907,7 +931,11 @@ PY
           -s "$(root_path etc/spanish-empire-panel/admin.key)" &&
           -f "$(root_path "$ADMIN_UNIT_REL")" ]]; then
       systemctl --root="$ROOT_PREFIX" enable server-dashboard-admin.service >/dev/null
+      if [[ -f "$(root_path etc/systemd/system/server-dashboard-admin-update-trigger.socket)" ]]; then
+        systemctl --root="$ROOT_PREFIX" enable server-dashboard-admin-update-trigger.socket >/dev/null
+      fi
     else
+      systemctl --root="$ROOT_PREFIX" disable server-dashboard-admin-update-trigger.socket >/dev/null 2>&1 || true
       systemctl --root="$ROOT_PREFIX" disable server-dashboard-admin.service >/dev/null 2>&1 || true
     fi
   fi
@@ -943,7 +971,7 @@ PY
 
 FILES=(index.html admin.html admin-login.html admin-reset.html sep-logo.png version.json)
 for file in "${FILES[@]}"; do [[ -f "$SCRIPT_DIR/$file" ]] || fail "Falta archivo del panel: $file"; done
-PY_FILES=(collect.py live.py admin-web.py admin-setup.py admin-fleet.py fleet.py fleet-docker.py fleet-receiver.py docker-action.py docker-updates.py update.py)
+PY_FILES=(collect.py live.py admin-web.py admin-setup.py admin-update-trigger.py admin-fleet.py fleet.py fleet-docker.py fleet-receiver.py docker-action.py docker-updates.py update.py miura-uninstall.py)
 for file in "${PY_FILES[@]}"; do [[ -f "$SCRIPT_DIR/$file" ]] || fail "Falta archivo de aplicación: $file"; done
 mkdir -p "$BACKUPS" "$WEB" "$BIN" "$STATE"
 ADMIN_STATE="$(root_path "$ADMIN_STATE_REL")"
@@ -1016,6 +1044,10 @@ BACKUP_PATHS=(
   etc/systemd/system/server-dashboard-collector.service
   etc/systemd/system/server-dashboard-collector.timer
   etc/systemd/system/server-dashboard-admin.service
+  etc/systemd/system/server-dashboard-admin-local-update.service
+  etc/systemd/system/server-dashboard-admin-update-trigger.socket
+  'etc/systemd/system/server-dashboard-admin-update-trigger@.service'
+  etc/sudoers.d/server-dashboard-admin-update
   usr/local/sbin/server-dashboard-collect.py
   usr/local/sbin/server-dashboard-live.py
   usr/local/sbin/server-dashboard-admin.py
@@ -1026,6 +1058,8 @@ BACKUP_PATHS=(
   usr/local/sbin/server-dashboard-docker-action.py
   usr/local/sbin/server-dashboard-docker-updates.py
   usr/local/sbin/spanish-empire-panel-update
+  usr/local/sbin/server-dashboard-admin-update-trigger
+  usr/local/sbin/miura-panel-uninstall
 )
 if [[ -z "$LEGACY_ADMIN_ALIAS_SNAPSHOT" ]]; then
   BACKUP_PATHS+=(usr/local/sbin/miura-panel-admin-setup)
@@ -1162,6 +1196,11 @@ for file in "${FILES[@]}"; do
     install -m 0644 "$SCRIPT_DIR/$file" "$STAGE/$file"
   fi
 done
+# The systemd entrypoints and their admin imports live in the group-readable
+# application tree; /usr/local/sbin is intentionally not made searchable.
+for file in live.py collect.py admin-web.py admin-fleet.py; do
+  install -m 0640 "$SCRIPT_DIR/$file" "$STAGE/$file"
+done
 if [[ "$MODE" == normal ]]; then
   for file in data.json history.json docker-updates.json panel-update.json fleet-role.json; do
     [[ -f "$WEB/$file" && ! -L "$WEB/$file" ]] && cp -a "$WEB/$file" "$STAGE/$file"
@@ -1183,6 +1222,8 @@ declare -A ALIASES=(
   [fleet-docker.py]=miura-panel-fleet-docker [fleet-receiver.py]=spanish-empire-panel-fleet-receiver
   [docker-action.py]=server-dashboard-docker-action.py [docker-updates.py]=server-dashboard-docker-updates.py
   [update.py]=spanish-empire-panel-update
+  [admin-update-trigger.py]=server-dashboard-admin-update-trigger
+  [miura-uninstall.py]=miura-panel-uninstall
 )
 for src in "${!ALIASES[@]}"; do
   [[ -f "$SCRIPT_DIR/$src" ]] || continue
@@ -1212,6 +1253,7 @@ DASHBOARD_UPDATE_MANIFEST=https://juanramonvf.github.io/miura-panel/updates/stab
 EOF
   chmod 0640 "$CONF"
 fi
+
 if ((UPGRADE)); then
   CONF_MODIFIED=1
   python3 - "$CONF" <<'PY'
@@ -1283,7 +1325,7 @@ Type=simple
 User=www-data
 Group=www-data
 SupplementaryGroups=server-dashboard-prefs server-dashboard-read
-ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-live.py
+ExecStart=/usr/bin/python3 /var/www/server-dashboard/live.py
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
@@ -1303,7 +1345,7 @@ After=network.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-collect.py
+ExecStart=/usr/bin/python3 /var/www/server-dashboard/collect.py
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
@@ -1322,9 +1364,8 @@ Unit=server-dashboard-collector.service
 [Install]
 WantedBy=timers.target
 EOF
-if (( ! ADMIN_UNIT_PRESENT )); then
-cat > "$(root_path "$ADMIN_UNIT_REL")" <<'EOF'
-[Unit]
+ADMIN_UNIT_PATH="$(root_path "$ADMIN_UNIT_REL")"
+ADMIN_UNIT_CONTENT='[Unit]
 Description=Miura Panel authenticated HTTPS administration
 After=network.target
 
@@ -1337,7 +1378,7 @@ WorkingDirectory=/var/www/server-dashboard
 ExecStartPre=/usr/bin/test -s /etc/spanish-empire-panel/admin.json
 ExecStartPre=/usr/bin/test -s /etc/spanish-empire-panel/admin.crt
 ExecStartPre=/usr/bin/test -s /etc/spanish-empire-panel/admin.key
-ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin.py
+ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-web.py
 Restart=on-failure
 RestartSec=3
 UMask=0077
@@ -1357,7 +1398,118 @@ ReadWritePaths=/var/lib/server-dashboard/preferences
 
 [Install]
 WantedBy=multi-user.target
-EOF
+'
+ADMIN_UNIT_OLD_CONTENT="$(sed 's|ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-web.py|ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin.py|' <<<"$ADMIN_UNIT_CONTENT")"
+if (( ! ADMIN_UNIT_PRESENT )); then
+  printf '%s' "$ADMIN_UNIT_CONTENT" > "$ADMIN_UNIT_PATH"
+elif [[ -f "$ADMIN_UNIT_PATH" && ! -L "$ADMIN_UNIT_PATH" ]] && [[ "$(cat "$ADMIN_UNIT_PATH")" == "$ADMIN_UNIT_OLD_CONTENT" ]]; then
+  expected_owner=0; [[ -z "$ROOT_PREFIX" ]] || expected_owner="$EUID"
+  unit_metadata="$(stat -c '%u:%a:%h' "$ADMIN_UNIT_PATH")"
+  IFS=: read -r unit_uid unit_mode unit_links <<< "$unit_metadata"
+  [[ "$unit_uid" == "$expected_owner" && ( "$unit_mode" == 640 || "$unit_mode" == 644 ) && "$unit_links" == 1 ]] ||
+    fail 'La unidad administrativa anterior no tiene ownership/modo Miura esperado'
+  printf '%s' "$ADMIN_UNIT_CONTENT" > "$ADMIN_UNIT_PATH"
+  chmod 0644 "$ADMIN_UNIT_PATH"
+fi
+
+# The HTTP process asks a fixed root-owned Unix socket helper; it never runs sudo.
+UPDATE_UNIT="$(root_path etc/systemd/system/server-dashboard-admin-local-update.service)"
+UPDATE_UNIT_CONTENT='[Unit]
+Description=Miura Panel admin-triggered local update
+After=network.target
+
+[Service]
+Type=oneshot
+User=root
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+Environment=MIURA_TEST_UPDATE_CA=/var/lib/server-dashboard/test-update-fixture/ca.pem
+ExecStart=/usr/bin/python3 /usr/local/sbin/spanish-empire-panel-update --fleet-apply'
+UPDATE_UNIT_OLD_CONTENT='[Unit]
+Description=Miura Panel admin-triggered local update
+After=network.target
+
+[Service]
+Type=oneshot
+User=root
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+Environment=MIURA_TEST_UPDATE_CA=/var/lib/server-dashboard/test-update-fixture/ca.pem
+ExecStart=/usr/local/sbin/spanish-empire-panel-update --fleet-apply'
+if [[ -L "$UPDATE_UNIT" ]]; then fail 'El unit local-update es un enlace simbólico'; fi
+if [[ -e "$UPDATE_UNIT" ]]; then
+  expected_owner=0; [[ -z "$ROOT_PREFIX" ]] || expected_owner="$EUID"
+  [[ "$(stat -c '%u:%a:%h' "$UPDATE_UNIT")" == "$expected_owner:644:1" ]] || fail 'Ownership/modo del unit local-update cambió'
+  existing_update_unit="$(cat "$UPDATE_UNIT")"
+  [[ "$existing_update_unit" == "$UPDATE_UNIT_CONTENT" || "$existing_update_unit" == "$UPDATE_UNIT_OLD_CONTENT" ]] ||
+    fail 'El unit local-update contiene cambios ajenos'
+fi
+printf '%s\n' "$UPDATE_UNIT_CONTENT" > "$UPDATE_UNIT"
+chmod 0644 "$UPDATE_UNIT"
+TRIGGER_SOCKET="$(root_path etc/systemd/system/server-dashboard-admin-update-trigger.socket)"
+TRIGGER_SOCKET_CONTENT='[Unit]
+Description=Miura Panel local update trigger socket
+
+[Socket]
+ListenStream=/run/server-dashboard-admin-update/trigger.sock
+SocketUser=root
+SocketGroup=sep-admin
+SocketMode=0660
+DirectoryMode=0755
+Accept=yes
+MaxConnections=1
+RemoveOnStop=true
+
+[Install]
+WantedBy=multi-user.target'
+TRIGGER_SERVICE="$(root_path 'etc/systemd/system/server-dashboard-admin-update-trigger@.service')"
+TRIGGER_SERVICE_CONTENT='[Unit]
+Description=Miura Panel fixed local update trigger helper
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/
+StandardInput=socket
+StandardOutput=socket
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin-update-trigger'
+for unit_pair in "$TRIGGER_SOCKET:$TRIGGER_SOCKET_CONTENT" "$TRIGGER_SERVICE:$TRIGGER_SERVICE_CONTENT"; do
+  unit_path="${unit_pair%%:*}"
+  unit_content="${unit_pair#*:}"
+  if [[ -L "$unit_path" ]] || { [[ -e "$unit_path" ]] && [[ "$(cat "$unit_path")" != "$unit_content" ]]; }; then
+    fail 'El unit del disparador local contiene una colisión ajena'
+  fi
+  if [[ -e "$unit_path" ]]; then
+    expected_owner=0; [[ -z "$ROOT_PREFIX" ]] || expected_owner="$EUID"
+    [[ "$(stat -c '%u:%a:%h' "$unit_path")" == "$expected_owner:644:1" ]] ||
+      fail 'Ownership/modo del unit de disparador cambió'
+  fi
+  printf '%s\n' "$unit_content" > "$unit_path"
+  chmod 0644 "$unit_path"
+done
+LEGACY_SUDOERS="$(root_path etc/sudoers.d/server-dashboard-admin-update)"
+LEGACY_SUDOERS_LINE='sep-admin ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block server-dashboard-admin-local-update.service'
+if [[ -e "$LEGACY_SUDOERS" || -L "$LEGACY_SUDOERS" ]]; then
+  expected_owner=0; [[ -z "$ROOT_PREFIX" ]] || expected_owner="$EUID"
+  [[ -f "$LEGACY_SUDOERS" && ! -L "$LEGACY_SUDOERS" && "$(cat "$LEGACY_SUDOERS")" == "$LEGACY_SUDOERS_LINE" &&
+     "$(stat -c '%u:%a:%h' "$LEGACY_SUDOERS")" == "$expected_owner:440:1" ]] || fail 'La regla sudoers histórica no coincide exactamente; se conserva y aborta'
+  rm -- "$LEGACY_SUDOERS"
 fi
 
 if ((ADMIN_UNIT_PRESENT && ! ADMIN_UNIT_MANAGED)); then
@@ -1393,9 +1545,12 @@ if [[ -z "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
   systemctl restart server-dashboard-web.service
   if [[ -f /etc/spanish-empire-panel/admin-enabled && -s /etc/spanish-empire-panel/admin.json &&
         -s /etc/spanish-empire-panel/admin.crt && -s /etc/spanish-empire-panel/admin.key ]]; then
+    systemctl enable server-dashboard-admin-update-trigger.socket
+    systemctl restart server-dashboard-admin-update-trigger.socket
     systemctl enable --now server-dashboard-admin.service
     systemctl restart server-dashboard-admin.service
   else
+    systemctl disable --now server-dashboard-admin-update-trigger.socket >/dev/null 2>&1 || true
     systemctl disable --now server-dashboard-admin.service >/dev/null 2>&1 || true
   fi
 elif [[ -n "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
@@ -1408,9 +1563,17 @@ elif [[ -n "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
         -s "$(root_path etc/spanish-empire-panel/admin.crt)" &&
         -s "$(root_path etc/spanish-empire-panel/admin.key)" ]]; then
     systemctl --root="$ROOT_PREFIX" enable server-dashboard-admin.service >/dev/null
+    systemctl --root="$ROOT_PREFIX" enable server-dashboard-admin-update-trigger.socket >/dev/null
   else
+    systemctl --root="$ROOT_PREFIX" disable server-dashboard-admin-update-trigger.socket >/dev/null 2>&1 || true
     systemctl --root="$ROOT_PREFIX" disable server-dashboard-admin.service >/dev/null 2>&1 || true
   fi
+fi
+# Record hashes after the managed filesystem and service units are complete.
+if [[ -x "$BIN/miura-panel-uninstall" ]]; then
+  MIURA_CREATED_USER="$CREATED_USER" MIURA_CREATED_ADMIN_GROUP="$CREATED_ADMIN_GROUP" \
+  MIURA_CREATED_READ_GROUP="$CREATED_READ_GROUP" MIURA_CREATED_PREFS_GROUP="$CREATED_PREFS_GROUP" \
+    "$BIN/miura-panel-uninstall" --record
 fi
 rm -rf "$OLD_HOLDER"
 OLD_WEB=''

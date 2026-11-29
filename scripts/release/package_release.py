@@ -21,7 +21,7 @@ MARKER = b"__MIURA_PANEL_SOURCE_ARCHIVE_BELOW__\n"
 ALLOWED = {
     "version.json", "index.html", "admin.html", "admin-login.html", "admin-reset.html", "sep-logo.png",
     "collect.py", "live.py", "admin-web.py", "admin-setup.py", "admin-fleet.py", "fleet.py",
-    "fleet-docker.py", "fleet-receiver.py", "docker-action.py", "docker-updates.py", "update.py",
+    "fleet-docker.py", "fleet-receiver.py", "docker-action.py", "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py",
 }
 
 
@@ -112,7 +112,10 @@ def test_demo_install(installer: pathlib.Path, version: str) -> None:
         if f'"version": "{version}"' not in (web / "version.json").read_text(encoding="utf-8"):
             fail("upgrade demo no conserva la versión objetivo")
         for unit in ("server-dashboard-web.service", "server-dashboard-collector.service",
-                     "server-dashboard-collector.timer", "server-dashboard-admin.service"):
+                     "server-dashboard-collector.timer", "server-dashboard-admin.service",
+                     "server-dashboard-admin-local-update.service",
+                     "server-dashboard-admin-update-trigger.socket",
+                     "server-dashboard-admin-update-trigger@.service"):
             if not (prefix / "etc/systemd/system" / unit).is_file():
                 fail(f"no se generó la unidad {unit}")
         analyzer = shutil.which("systemd-analyze")
@@ -120,8 +123,24 @@ def test_demo_install(installer: pathlib.Path, version: str) -> None:
             fail("systemd-analyze es obligatorio para validar las unidades del paquete")
         units = [str(prefix / "etc/systemd/system" / name) for name in (
             "server-dashboard-web.service", "server-dashboard-collector.service",
-            "server-dashboard-collector.timer", "server-dashboard-admin.service")]
+            "server-dashboard-collector.timer", "server-dashboard-admin.service",
+            "server-dashboard-admin-local-update.service",
+            "server-dashboard-admin-update-trigger.socket",
+            "server-dashboard-admin-update-trigger@.service")]
         subprocess.run([analyzer, "verify", *units], check=True)
+        update_unit = (prefix / "etc/systemd/system/server-dashboard-admin-local-update.service").read_text(encoding="utf-8")
+        if "ExecStart=/usr/bin/python3 /usr/local/sbin/spanish-empire-panel-update --fleet-apply\n" not in update_unit:
+            fail("admin update unit has an unexpected command")
+        if (prefix / "etc/sudoers.d/server-dashboard-admin-update").exists():
+            fail("demo installer must not install privileged sudoers rules")
+        trigger_socket = (prefix / "etc/systemd/system/server-dashboard-admin-update-trigger.socket").read_text(encoding="utf-8")
+        trigger_service = (prefix / "etc/systemd/system/server-dashboard-admin-update-trigger@.service").read_text(encoding="utf-8")
+        if "SocketGroup=sep-admin\n" not in trigger_socket or "SocketMode=0660\n" not in trigger_socket:
+            fail("local update trigger socket is not restricted to sep-admin")
+        if "NoNewPrivileges=true\n" not in trigger_service or "CapabilityBoundingSet=\n" not in trigger_service:
+            fail("local update trigger helper is missing privilege restrictions")
+        if "ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin-update-trigger\n" not in trigger_service:
+            fail("local update helper command is not fixed")
         admin_unit = (prefix / "etc/systemd/system/server-dashboard-admin.service").read_text(encoding="utf-8")
         if "User=sep-admin\n" not in admin_unit or "Group=sep-admin\n" not in admin_unit:
             fail("administration unit does not run as the dedicated sep-admin account")

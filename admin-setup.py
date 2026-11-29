@@ -38,6 +38,7 @@ ADMIN=ROOT/'admin.json'
 CERT=ROOT/'admin.crt'
 KEY=ROOT/'admin.key'
 SERVICE='server-dashboard-admin.service'
+UPDATE_TRIGGER_SOCKET='server-dashboard-admin-update-trigger.socket'
 WEB=rooted('/var/www/server-dashboard')
 STATUS=WEB/'admin-status.json'
 STATUS_MODE=0o640
@@ -77,7 +78,7 @@ def validate_admin_unit(path):
         'ExecStartPre=/usr/bin/test -s /etc/spanish-empire-panel/admin.json',
         'ExecStartPre=/usr/bin/test -s /etc/spanish-empire-panel/admin.crt',
         'ExecStartPre=/usr/bin/test -s /etc/spanish-empire-panel/admin.key',
-        'ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin.py',
+        'ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-web.py',
         'Restart=on-failure',
         'RestartSec=3',
         'UMask=0077',
@@ -129,7 +130,7 @@ WorkingDirectory=/var/www/server-dashboard
 ExecStartPre=/usr/bin/test -s /etc/spanish-empire-panel/admin.json
 ExecStartPre=/usr/bin/test -s /etc/spanish-empire-panel/admin.crt
 ExecStartPre=/usr/bin/test -s /etc/spanish-empire-panel/admin.key
-ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin.py
+ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-web.py
 Restart=on-failure
 RestartSec=3
 UMask=0077
@@ -190,7 +191,7 @@ def normalize_recognized_legacy_unit(text):
     canonical=canonical_admin_unit()
     if text==canonical:
         return canonical
-    # Exact v1.0.39 unit (before the additional SUID/SGID restriction) and
+    # Exact pre-entrypoint-fix v1.0.39+ unit (before the additional SUID/SGID restriction) and
     # the exact marker-gated bootstrap variant shipped in early candidates.
     # These are complete-string matches, so no other omitted/extra setting is
     # accepted through this compatibility path.
@@ -203,6 +204,20 @@ def normalize_recognized_legacy_unit(text):
         v1039.replace('After=network.target\n',
             'After=network.target\nConditionPathExists=/etc/spanish-empire-panel/admin-enabled\n'),
     }
+    # The former packaged unit launched a helper under /usr/local/sbin. On
+    # systems where that parent is intentionally root-only, sep-admin cannot
+    # read it. Recognize only the exact old canonical profiles, then migrate
+    # to the readable application-tree entrypoint.
+    old_entrypoint=canonical.replace(
+        'ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-web.py\n',
+        'ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin.py\n')
+    old_v1039=old_entrypoint.replace('RestrictSUIDSGID=true\n','').replace(
+        'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n','')
+    bootstrap_variants.update({old_entrypoint, old_v1039,
+        old_entrypoint.replace('After=network.target\n',
+            'After=network.target\nConditionPathExists=/etc/spanish-empire-panel/admin-enabled\n'),
+        old_v1039.replace('After=network.target\n',
+            'After=network.target\nConditionPathExists=/etc/spanish-empire-panel/admin-enabled\n')})
     if text in bootstrap_variants:
         return canonical
 
@@ -474,14 +489,18 @@ def activate_admin(bind,port):
     if ROOT_PREFIX:
         check_https_ready(bind,port)
         run('/usr/bin/systemctl','--root',str(ROOT_PREFIX),'enable',SERVICE,timeout=30)
+        run('/usr/bin/systemctl','--root',str(ROOT_PREFIX),'enable',UPDATE_TRIGGER_SOCKET,timeout=30)
         return
     run('/usr/bin/systemctl','daemon-reload')
+    run('/usr/bin/systemctl','enable',UPDATE_TRIGGER_SOCKET)
+    run('/usr/bin/systemctl','restart',UPDATE_TRIGGER_SOCKET)
     run('/usr/bin/systemctl','restart' if MARK.exists() else 'start',SERVICE)
     try:
         check_https_ready(bind,port)
         run('/usr/bin/systemctl','enable',SERVICE)
     except Exception:
         run('/usr/bin/systemctl','disable','--now',SERVICE)
+        run('/usr/bin/systemctl','disable','--now',UPDATE_TRIGGER_SOCKET)
         raise
 
 

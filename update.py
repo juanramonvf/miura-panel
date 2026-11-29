@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import time
@@ -52,11 +53,21 @@ def version_tuple(v):
         raise ValueError('Versión de manifiesto inválida')
     return tuple(map(int, v.split('.')))
 
+def test_fixture_enabled():
+    return (os.environ.get('MIURA_TEST_UPDATE_CA') == '/var/lib/server-dashboard/test-update-fixture/ca.pem' and
+            cfg_get('DASHBOARD_TEST_UPDATE_FIXTURE_DIR') == '/var/lib/server-dashboard/test-update-fixture')
+
 
 def validated_https(url):
     p = urlparse(url)
     if p.scheme != 'https' or not p.hostname or p.username or p.password or p.fragment:
         raise ValueError('La descarga exige HTTPS válido sin credenciales en URL')
+    test_ca=os.environ.get('MIURA_TEST_UPDATE_CA') if test_fixture_enabled() else None
+    if test_ca and (p.hostname!='127.0.0.1' or p.port!=8767 or p.path not in
+                    ('/__miura_test_update__/stable.json','/__miura_test_update__/installer.sh',
+                     '/__miura_test_update__/installer-redirect',
+                     '/__miura_test_update__/installer-slow') or p.query):
+        raise ValueError('El modo de fixture solo admite rutas loopback explícitas')
     return url
 
 
@@ -70,7 +81,15 @@ def get_limited(url, limit):
     validated_https(url)
     req=urllib.request.Request(url, headers={'User-Agent':'MiuraPanel/updater'})
     # No seguir redirecciones a HTTP ni otros orígenes sin HTTPS
-    with urllib.request.build_opener(HttpsOnlyRedirect()).open(req, timeout=15) as resp:
+    test_ca=os.environ.get('MIURA_TEST_UPDATE_CA') if test_fixture_enabled() else None
+    handlers=[HttpsOnlyRedirect()]
+    if test_ca:
+        ca=Path(test_ca)
+        st=ca.lstat()
+        if ca.is_symlink() or not ca.is_file() or st.st_uid!=0 or st.st_mode&0o022:
+            raise ValueError('CA de fixture no confiable')
+        handlers.append(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(ca))))
+    with urllib.request.build_opener(*handlers).open(req, timeout=15) as resp:
         validated_https(resp.geturl())
         data=resp.read(limit+1)
     if len(data)>limit:
