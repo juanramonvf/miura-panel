@@ -508,6 +508,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = self._request_path()
+        if path.lower().endswith('.py'):
+            self.send_error(404)
+            return
         if path in ADMIN_ONLY_PATHS:
             self.send_error(404)
             return
@@ -545,6 +548,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_HEAD(self):
         path = self._request_path()
+        if path.lower().endswith('.py'):
+            self.send_error(404)
+            return
         if path in ADMIN_ONLY_PATHS:
             self.send_error(404)
             return

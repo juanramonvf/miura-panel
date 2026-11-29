@@ -110,7 +110,7 @@ def latest_local():
     # Misma fuente HTTPS y validaciones que el actualizador oficial, incluso
     # cuando el administrador ha configurado un manifiesto distinto.
     import importlib.util
-    source='/usr/local/sbin/spanish-empire-panel-update'
+    source='/var/www/server-dashboard/update.py'
     spec=importlib.util.spec_from_file_location('sep_updater',source)
     # El actualizador no termina en .py: cargar como código Python verificado.
     from importlib.machinery import SourceFileLoader

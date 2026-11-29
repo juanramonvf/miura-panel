@@ -215,7 +215,7 @@ class WebServicePermissionTests(unittest.TestCase):
             admin_unit.write_text(
                 "[Unit]\nDescription=Isolated sep-admin fixture\n\n"
                 "[Service]\nUser=sep-admin\nGroup=sep-admin\n"
-                "ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin.py\n",
+                "ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-web.py\n",
                 encoding="utf-8",
             )
             self.run_installer(INSTALLER, prefix, "--demo")

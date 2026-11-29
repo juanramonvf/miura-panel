@@ -302,7 +302,7 @@ ReadWritePaths=/var/lib/server-dashboard/preferences
             unit = unit_path.read_text(encoding="utf-8")
             self.assertIn("User=sep-admin\n", unit)
             self.assertIn("Group=sep-admin\n", unit)
-            self.assertIn("ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin.py\n", unit)
+            self.assertIn("ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-web.py\n", unit)
             self.assertIn("ProtectSystem=strict\n", unit)
             self.assertIn("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n", unit)
             self.assertIn("ProtectHome=true\n", unit)
@@ -374,7 +374,8 @@ ReadWritePaths=/var/lib/server-dashboard/preferences
             conf.write_text(conf.read_text() + "CUSTOM_KEEP=value\n", encoding="utf-8")
             self.install(prefix, "--upgrade")
             self.assertIn("CUSTOM_KEEP=value", conf.read_text())
-            self.assertEqual(json.loads((prefix / "var/www/server-dashboard/version.json").read_text())["version"], "1.0.42")
+            expected_version = json.loads((ROOT / "version.json").read_text())["version"]
+            self.assertEqual(json.loads((prefix / "var/www/server-dashboard/version.json").read_text())["version"], expected_version)
             self.assertTrue((prefix / ADMIN_UNIT).is_file())
             self.assertTrue((prefix / "usr/local/sbin/server-dashboard-admin.py").is_file())
 
@@ -582,9 +583,13 @@ WantedBy=multi-user.target
 
             unit = prefix / ADMIN_UNIT
             self.assertTrue(unit.is_file())
+            trigger_socket = prefix / "etc/systemd/system/server-dashboard-admin-update-trigger.socket"
+            self.assertTrue(trigger_socket.is_file())
+            self.assertIn("SocketGroup=sep-admin\n", trigger_socket.read_text(encoding="utf-8"))
+            self.assertIn("SocketMode=0660\n", trigger_socket.read_text(encoding="utf-8"))
             normalized = unit.read_text(encoding="utf-8")
             self.assertEqual(normalized, module.canonical_admin_unit())
-            self.assertIn("ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin.py\n", normalized)
+            self.assertIn("ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-web.py\n", normalized)
             self.assertIn("SupplementaryGroups=server-dashboard-read server-dashboard-prefs\n", normalized)
             self.assertIn("NoNewPrivileges=true\n", normalized)
             self.assertIn("RestrictSUIDSGID=true\n", normalized)
@@ -597,6 +602,8 @@ WantedBy=multi-user.target
             try:
                 self.assertIsNone(service.poll(), self.log_contents(log))
                 module.activate_admin("127.0.0.1", port)
+                trigger_link = prefix / "etc/systemd/system/multi-user.target.wants/server-dashboard-admin-update-trigger.socket"
+                self.assertTrue(trigger_link.is_symlink())
                 self.assertFalse((prefix / ADMIN_ROOT / "admin-enabled").exists())
                 module.complete_activation()
                 self.assertTrue((prefix / ADMIN_ROOT / "admin-enabled").is_file())
@@ -659,8 +666,13 @@ WantedBy=multi-user.target
                 self.assertFalse(enabled_link.exists())
                 service, log = self.launch_https_service(prefix, module, "127.0.0.1", port)
                 self.assertIsNone(service.poll(), self.log_contents(log))
-                module.activate_admin("127.0.0.1", port)
+                try:
+                    module.activate_admin("127.0.0.1", port)
+                except RuntimeError as exc:
+                    self.fail(f"HTTPS bootstrap failed: {exc}; service log: {self.log_contents(log)}")
                 self.assertTrue(enabled_link.is_symlink())
+                trigger_link = prefix / "etc/systemd/system/multi-user.target.wants/server-dashboard-admin-update-trigger.socket"
+                self.assertTrue(trigger_link.is_symlink())
                 self.assertFalse((prefix / ADMIN_ROOT / "admin-enabled").exists())
                 module.complete_activation()
                 self.assertTrue((prefix / ADMIN_ROOT / "admin-enabled").is_file())
@@ -936,6 +948,8 @@ WantedBy=multi-user.target
 
             self.assertIn(("/usr/bin/systemctl", "daemon-reload"), calls)
             self.assertIn(("/usr/bin/systemctl", "start", "server-dashboard-admin.service"), calls)
+            self.assertIn(("/usr/bin/systemctl", "enable", "server-dashboard-admin-update-trigger.socket"), calls)
+            self.assertIn(("/usr/bin/systemctl", "restart", "server-dashboard-admin-update-trigger.socket"), calls)
             self.assertIn(("/usr/bin/systemctl", "disable", "--now", "server-dashboard-admin.service"), calls)
             for name in ("admin.json", "admin.crt", "admin.key", "admin-enabled"):
                 self.assertFalse((prefix / ADMIN_ROOT / name).exists(), name)
@@ -1093,6 +1107,14 @@ WantedBy=multi-user.target
                     "Content-Type": "application/json",
                     "Origin": f"https://127.0.0.1:{port}",
                 }
+                update_body = json.dumps({"action": "update-local"}).encode("utf-8")
+                connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)
+                connection.request("POST", "/api/admin/update-local", body=update_body, headers=headers)
+                response = connection.getresponse()
+                response.read()
+                self.assertEqual(response.status, 401, "anonymous update request must not reach the worker")
+                connection.close()
+
                 invalid = json.dumps({
                     "email": "owner@example.test", "password": "invalid-password",
                 }).encode("utf-8")
@@ -1117,6 +1139,14 @@ WantedBy=multi-user.target
                               if key.lower() == "set-cookie" and value.startswith("sep_adm="))
                 self.assertTrue(any(key.lower() == "set-cookie" and "Secure" in value and "HttpOnly" in value
                                     and "SameSite=Strict" in value for key, value in response.getheaders()))
+                connection.close()
+
+                connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)
+                connection.request("POST", "/api/admin/update-local", body=update_body,
+                                   headers={**headers, "Cookie": cookie})
+                response = connection.getresponse()
+                response.read()
+                self.assertEqual(response.status, 403, "authenticated request without CSRF must not reach worker")
                 connection.close()
 
                 connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)

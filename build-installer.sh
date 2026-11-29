@@ -22,7 +22,7 @@ mkdir -p "$OUT_DIR" "$TEMP_DIR/source"
 
 FILES=(version.json index.html admin.html admin-login.html admin-reset.html sep-logo.png
   collect.py live.py admin-web.py admin-setup.py admin-fleet.py fleet.py fleet-docker.py
-  fleet-receiver.py docker-action.py docker-updates.py update.py)
+  fleet-receiver.py docker-action.py docker-updates.py update.py miura-uninstall.py admin-update-trigger.py)
 for file in "${FILES[@]}"; do
   [[ -f "$ROOT/$file" ]] || { echo "ERROR: falta $file" >&2; exit 1; }
   install -m 0644 "$ROOT/$file" "$TEMP_DIR/source/$file"
