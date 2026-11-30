@@ -329,13 +329,100 @@ assert_safe_legacy_admin_alias() {
   done
   [[ "$target_links" == 1 ]] || fail "No se permite un destino heredado con enlaces físicos: $target_path"
 }
+assert_safe_legacy_uninstall_alias() {
+  local path="$1" target_path expected_uid target_uid target_mode target_links parent_path
+  local parent_uid parent_mode root_boundary
+  [[ "$path" == "$(root_path usr/local/sbin/miura-panel-uninstall)" && -L "$path" ]] ||
+    fail "Solo se admite el alias de desinstalación heredado conocido: $path"
+  [[ "$(readlink -- "$path")" == 'uninstall-server-dashboard.sh' ]] ||
+    fail 'El alias heredado de desinstalación tiene un destino no permitido'
+  target_path="$(root_path usr/local/sbin/uninstall-server-dashboard.sh)"
+  [[ -f "$target_path" && ! -L "$target_path" ]] ||
+    fail 'El destino del alias heredado de desinstalación debe ser un archivo regular'
+  expected_uid=0; [[ -z "$ROOT_PREFIX" ]] || expected_uid="$EUID"
+  target_uid="$(stat -c '%u' -- "$target_path")"
+  target_mode="$(stat -c '%a' -- "$target_path")"
+  target_links="$(stat -c '%h' -- "$target_path")"
+  [[ "$target_uid" == "$expected_uid" && "$target_links" == 1 ]] ||
+    fail 'El destino del alias heredado de desinstalación no tiene ownership exclusivo esperado'
+  (( (8#$target_mode & 0022) == 0 && (8#$target_mode & 07000) == 0 && (8#$target_mode & 0100) != 0 )) ||
+    fail 'El destino del alias heredado de desinstalación tiene permisos inseguros'
+  parent_path="$(dirname -- "$path")"
+  root_boundary="$(cd -- "${ROOT_PREFIX:-/}" && pwd -P)"
+  while :; do
+    parent_uid="$(stat -c '%u' -- "$parent_path")"
+    parent_mode="$(stat -c '%a' -- "$parent_path")"
+    [[ "$parent_uid" == "$expected_uid" ]] && (( (8#$parent_mode & 0022) == 0 )) ||
+      fail 'Un directorio del alias heredado de desinstalación no es seguro'
+    [[ "$parent_path" == "$root_boundary" ]] && break
+    [[ "$parent_path" != / ]] || fail 'No se pudo confinar el alias heredado al root prefix'
+    parent_path="$(dirname -- "$parent_path")"
+  done
+}
 assert_safe_managed_leaf() {
   local path="$1"
   if [[ "$path" == "$(root_path "$LEGACY_ADMIN_ALIAS_REL")" && -L "$path" ]]; then
     assert_safe_legacy_admin_alias "$path"
+  elif [[ "$path" == "$(root_path usr/local/sbin/miura-panel-uninstall)" && -L "$path" ]]; then
+    assert_safe_legacy_uninstall_alias "$path"
   else
     assert_safe_leaf "$path"
   fi
+}
+
+UPDATE_UNIT_REL='etc/systemd/system/server-dashboard-admin-local-update.service'
+UPDATE_UNIT_CONTENT='[Unit]
+Description=Miura Panel admin-triggered local update
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+TimeoutStartSec=1500
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+Environment=MIURA_TEST_UPDATE_CA=/var/lib/server-dashboard/test-update-fixture/ca.pem
+ExecStart=/usr/bin/python3 /usr/local/sbin/spanish-empire-panel-update --fleet-apply'
+UPDATE_UNIT_OLD_CONTENT='[Unit]
+Description=Miura Panel admin-triggered local update
+After=network.target
+
+[Service]
+Type=oneshot
+User=root
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+Environment=MIURA_TEST_UPDATE_CA=/var/lib/server-dashboard/test-update-fixture/ca.pem
+ExecStart=/usr/bin/python3 /usr/local/sbin/spanish-empire-panel-update --fleet-apply'
+UPDATE_UNIT_OBSERVED_LEGACY_CONTENT='[Unit]
+Description=Actualizar Miura Panel local, solicitado por administrador HTTPS
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/sbin/spanish-empire-panel-update --fleet-apply
+TimeoutStartSec=1500
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=false'
+validate_existing_update_unit() {
+  local path existing expected_owner
+  path="$(root_path "$UPDATE_UNIT_REL")"
+  [[ ! -L "$path" ]] || fail 'El unit local-update es un enlace simbólico'
+  [[ ! -e "$path" ]] && return 0
+  [[ -f "$path" && "$(stat -c '%h' -- "$path")" == 1 ]] || fail 'El unit local-update no es un archivo regular exclusivo'
+  expected_owner=0; [[ -z "$ROOT_PREFIX" ]] || expected_owner="$EUID"
+  [[ "$(stat -c '%u:%a' -- "$path")" == "$expected_owner:644" ]] || fail 'Ownership/modo del unit local-update cambió'
+  existing="$(cat -- "$path")"
+  [[ "$existing" == "$UPDATE_UNIT_CONTENT" || "$existing" == "$UPDATE_UNIT_OLD_CONTENT" ||
+     "$existing" == "$UPDATE_UNIT_OBSERVED_LEGACY_CONTENT" ]] || fail 'El unit local-update contiene cambios ajenos'
 }
 
 # Check every parent before reading configuration or creating backup/staging
@@ -371,6 +458,11 @@ for rel in \
   'etc/systemd/system/server-dashboard-admin-update-trigger@.service'; do
   assert_safe_managed_leaf "$(root_path "$rel")"
 done
+assert_safe_managed_leaf "$(root_path usr/local/sbin/miura-panel-uninstall)"
+validate_existing_update_unit
+LEGACY_UNINSTALL_ALIAS_PATH="$(root_path usr/local/sbin/miura-panel-uninstall)"
+LEGACY_UNINSTALL_ALIAS=0
+if [[ -L "$LEGACY_UNINSTALL_ALIAS_PATH" ]]; then LEGACY_UNINSTALL_ALIAS=1; fi
 ADMIN_UNIT_PRESENT=0
 ADMIN_UNIT_MANAGED=0
 REMOVE_LEGACY_ADMIN_GROUP=0
@@ -743,6 +835,7 @@ managed = {
     'usr/local/sbin/spanish-empire-panel-update',
     'usr/local/sbin/server-dashboard-admin-update-trigger',
     'usr/local/sbin/miura-panel-uninstall',
+    'usr/local/sbin/uninstall-server-dashboard.sh',
 }
 with tempfile.TemporaryDirectory(prefix='miura-rollback-') as temp_name:
     stage = pathlib.Path(temp_name)
@@ -754,20 +847,34 @@ with tempfile.TemporaryDirectory(prefix='miura-rollback-') as temp_name:
         for m in members:
             p = pathlib.PurePosixPath(m.name)
             name = str(p)
-            if p.is_absolute() or '..' in p.parts or name in seen or not name or '\\' in m.name:
-                raise SystemExit('Copia rechazada: ruta insegura o duplicada')
+            if name in seen:
+                raise SystemExit('Copia rechazada: miembro duplicado')
+            if p.is_absolute() or '..' in p.parts or not name or '\\' in m.name:
+                raise SystemExit('Copia rechazada: ruta insegura')
             seen.add(name)
             in_web = p == web_rel or web_rel in p.parents
             if not in_web and name not in managed:
                 raise SystemExit('Copia rechazada: contiene una ruta ajena al panel')
-            if not (m.isdir() or m.isfile()):
+            if m.issym():
+                if name != 'usr/local/sbin/miura-panel-uninstall' or m.linkname != 'uninstall-server-dashboard.sh':
+                    raise SystemExit('Copia rechazada: enlace no incluido en el alias legacy allowlist')
+                if pathlib.PurePosixPath(m.linkname).is_absolute() or pathlib.PurePosixPath(m.linkname).parts != ('uninstall-server-dashboard.sh',):
+                    raise SystemExit('Copia rechazada: destino de enlace inseguro')
+            elif not (m.isdir() or m.isfile()):
                 raise SystemExit('Copia rechazada: no se admiten enlaces ni archivos especiales')
             if m.mode & 0o7000:
                 raise SystemExit('Copia rechazada: permisos especiales no permitidos')
+        alias_entry = next((m for m in members if m.name == 'usr/local/sbin/miura-panel-uninstall'), None)
+        if alias_entry is not None and alias_entry.issym():
+            if 'usr/local/sbin/uninstall-server-dashboard.sh' not in seen:
+                raise SystemExit('Copia rechazada: falta el destino respaldado del alias legacy')
         # Manually extract regular files into a private temporary directory.
         for m in members:
             target = stage.joinpath(*pathlib.PurePosixPath(m.name).parts)
-            if m.isdir():
+            if m.issym():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(m.linkname)
+            elif m.isdir():
                 target.mkdir(parents=True, exist_ok=True)
                 target.chmod(0o750)
             else:
@@ -778,6 +885,18 @@ with tempfile.TemporaryDirectory(prefix='miura-rollback-') as temp_name:
                 with src, target.open('xb') as out:
                     shutil.copyfileobj(src, out, length=1024 * 1024)
                 target.chmod(0o755 if m.mode & 0o111 else 0o644)
+    # The legacy target is not an installer-owned path. Require it to remain
+    # byte-for-byte and metadata-identical before changing any installed file.
+    if alias_entry is not None and alias_entry.issym():
+        saved = stage / 'usr/local/sbin/uninstall-server-dashboard.sh'
+        current = root / 'usr/local/sbin/uninstall-server-dashboard.sh'
+        saved_member = next(m for m in members if m.name == 'usr/local/sbin/uninstall-server-dashboard.sh')
+        if current.is_symlink() or not current.is_file() or current.stat().st_nlink != 1:
+            raise SystemExit('Rollback rechazado: destino actual del alias legacy no es regular/exclusivo')
+        if (current.read_bytes() != saved.read_bytes() or
+                (current.stat().st_uid, current.stat().st_gid, current.stat().st_mode & 0o7777) !=
+                (saved_member.uid, saved_member.gid, saved_member.mode & 0o7777)):
+            raise SystemExit('Rollback rechazado: destino del alias legacy cambió desde el backup')
     # Replace only panel-owned destinations; mode/config and other tools remain.
     web = root.joinpath(*web_rel.parts)
     if web.is_symlink():
@@ -793,6 +912,8 @@ with tempfile.TemporaryDirectory(prefix='miura-rollback-') as temp_name:
                 if path.is_dir(): path.chmod(0o750)
                 elif path.is_file(): path.chmod(0o750 if path.stat().st_mode & 0o111 else 0o640)
     for rel in managed:
+        if rel == 'usr/local/sbin/uninstall-server-dashboard.sh':
+            continue
         # The Spanish command name is included only to restore the validated
         # inherited symlink case. In ordinary installations it may be an
         # independent, unmanaged command, so preserve it when absent from the
@@ -803,7 +924,12 @@ with tempfile.TemporaryDirectory(prefix='miura-rollback-') as temp_name:
         if dest.is_symlink() or dest.is_file(): dest.unlink()
         elif dest.is_dir(): shutil.rmtree(dest)
         src = stage.joinpath(*pathlib.PurePosixPath(rel).parts)
-        if src.is_file():
+        if src.is_symlink():
+            if rel != 'usr/local/sbin/miura-panel-uninstall' or os.readlink(src) != 'uninstall-server-dashboard.sh':
+                raise SystemExit('Rollback rechazado: symlink stage fuera del alias legacy allowlist')
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(os.readlink(src), dest)
+        elif src.is_file():
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dest)
             mode = src.stat().st_mode & 0o755
@@ -1068,6 +1194,9 @@ else
   # itself is snapshotted as a regular alias member below.
   BACKUP_PATHS+=(usr/local/sbin/spanish-empire-panel-admin-setup)
 fi
+if ((LEGACY_UNINSTALL_ALIAS)); then
+  BACKUP_PATHS+=(usr/local/sbin/uninstall-server-dashboard.sh)
+fi
 TAR_ARGS=(-czf "$BACKUP/panel-backup.tar.gz" -C "${ROOT_PREFIX:-/}" --ignore-failed-read "${BACKUP_PATHS[@]}")
 if [[ -n "$LEGACY_ADMIN_ALIAS_SNAPSHOT" ]]; then
   TAR_ARGS+=(-C "$BACKUP" '--transform=s|^\.miura-panel-admin-setup\.snapshot$|usr/local/sbin/miura-panel-admin-setup|' .miura-panel-admin-setup.snapshot)
@@ -1076,6 +1205,65 @@ tar "${TAR_ARGS[@]}" 2>/dev/null || {
     rm -rf "$BACKUP"
     fail 'No se pudo crear la copia previa; instalación cancelada'
   }
+if ! gzip -t "$BACKUP/panel-backup.tar.gz"; then
+  rm -rf "$BACKUP"
+  fail 'La copia previa no superó la verificación gzip; instalación cancelada'
+fi
+if ! python3 - "$BACKUP/panel-backup.tar.gz" <<'PY'
+import pathlib, sys, tarfile
+archive = pathlib.Path(sys.argv[1])
+web = pathlib.PurePosixPath('var/www/server-dashboard')
+managed = {
+    'etc/systemd/system/server-dashboard-web.service',
+    'etc/systemd/system/server-dashboard-collector.service',
+    'etc/systemd/system/server-dashboard-collector.timer',
+    'etc/systemd/system/server-dashboard-admin.service',
+    'etc/systemd/system/server-dashboard-admin-local-update.service',
+    'etc/systemd/system/server-dashboard-admin-update-trigger.socket',
+    'etc/systemd/system/server-dashboard-admin-update-trigger@.service',
+    'etc/sudoers.d/server-dashboard-admin-update',
+    'usr/local/sbin/server-dashboard-collect.py', 'usr/local/sbin/server-dashboard-live.py',
+    'usr/local/sbin/server-dashboard-admin.py', 'usr/local/sbin/miura-panel-admin-setup',
+    'usr/local/sbin/spanish-empire-panel-admin-setup', 'usr/local/sbin/sep-admin-fleet.py',
+    'usr/local/sbin/miura-panel-fleet', 'usr/local/sbin/miura-panel-fleet-docker',
+    'usr/local/sbin/spanish-empire-panel-fleet-receiver', 'usr/local/sbin/server-dashboard-docker-action.py',
+    'usr/local/sbin/server-dashboard-docker-updates.py', 'usr/local/sbin/spanish-empire-panel-update',
+    'usr/local/sbin/server-dashboard-admin-update-trigger', 'usr/local/sbin/miura-panel-uninstall',
+    'usr/local/sbin/uninstall-server-dashboard.sh',
+}
+with tarfile.open(archive, 'r:gz') as tar:
+    members = tar.getmembers()
+    if len(members) > 10000 or sum(max(0, m.size) for m in members) > 512 * 1024 * 1024:
+        raise SystemExit('Copia generada excede los límites')
+    seen = set()
+    has_uninstall_alias = False
+    for member in members:
+        path = pathlib.PurePosixPath(member.name)
+        name = str(path)
+        if path.is_absolute() or '..' in path.parts or name in seen or not name or '\\' in member.name:
+            raise SystemExit('Copia generada contiene una ruta insegura o duplicada')
+        seen.add(name)
+        if path != web and web not in path.parents and name not in managed:
+            raise SystemExit('Copia generada contiene una ruta fuera del allowlist')
+        if member.issym():
+            if name != 'usr/local/sbin/miura-panel-uninstall' or member.linkname != 'uninstall-server-dashboard.sh':
+                raise SystemExit('Copia generada contiene un enlace no permitido')
+            has_uninstall_alias = True
+        elif not (member.isdir() or member.isfile()):
+            raise SystemExit('Copia generada contiene un tipo de archivo no permitido')
+        if member.mode & 0o7000:
+            raise SystemExit('Copia generada contiene permisos especiales')
+        if member.isfile():
+            stream = tar.extractfile(member)
+            if stream is None: raise SystemExit('Copia generada contiene un archivo ilegible')
+            while stream.read(1024 * 1024): pass
+    if has_uninstall_alias and 'usr/local/sbin/uninstall-server-dashboard.sh' not in seen:
+        raise SystemExit('Copia generada no incluye el destino del alias heredado')
+PY
+then
+  rm -rf "$BACKUP"
+  fail 'La copia previa no superó la validación de rutas y tipos; instalación cancelada'
+fi
 if [[ -n "$LEGACY_ADMIN_ALIAS_SNAPSHOT" ]]; then
   rm -f -- "$LEGACY_ADMIN_ALIAS_SNAPSHOT"
 fi
@@ -1214,6 +1402,9 @@ OLD_HOLDER="$(mktemp -d "$WEB_PARENT/.server-dashboard.swap-$STAMP.XXXXXX")"
 OLD_WEB="$OLD_HOLDER/tree"
 mv -T "$WEB" "$OLD_WEB"
 mv -T "$STAGE" "$WEB"
+if [[ -n "$ROOT_PREFIX" && "${MIURA_TEST_FAIL_AFTER_WEB_COMMIT:-0}" == 1 ]]; then
+  fail 'Fallo de prueba después del cambio atómico del árbol web'
+fi
 
 declare -A ALIASES=(
   [collect.py]=server-dashboard-collect.py [live.py]=server-dashboard-live.py
@@ -1413,43 +1604,7 @@ elif [[ -f "$ADMIN_UNIT_PATH" && ! -L "$ADMIN_UNIT_PATH" ]] && [[ "$(cat "$ADMIN
 fi
 
 # The HTTP process asks a fixed root-owned Unix socket helper; it never runs sudo.
-UPDATE_UNIT="$(root_path etc/systemd/system/server-dashboard-admin-local-update.service)"
-UPDATE_UNIT_CONTENT='[Unit]
-Description=Miura Panel admin-triggered local update
-After=network.target
-
-[Service]
-Type=oneshot
-User=root
-UMask=0027
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectHome=true
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-Environment=MIURA_TEST_UPDATE_CA=/var/lib/server-dashboard/test-update-fixture/ca.pem
-ExecStart=/usr/bin/python3 /usr/local/sbin/spanish-empire-panel-update --fleet-apply'
-UPDATE_UNIT_OLD_CONTENT='[Unit]
-Description=Miura Panel admin-triggered local update
-After=network.target
-
-[Service]
-Type=oneshot
-User=root
-UMask=0027
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectHome=true
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-Environment=MIURA_TEST_UPDATE_CA=/var/lib/server-dashboard/test-update-fixture/ca.pem
-ExecStart=/usr/local/sbin/spanish-empire-panel-update --fleet-apply'
-if [[ -L "$UPDATE_UNIT" ]]; then fail 'El unit local-update es un enlace simbólico'; fi
-if [[ -e "$UPDATE_UNIT" ]]; then
-  expected_owner=0; [[ -z "$ROOT_PREFIX" ]] || expected_owner="$EUID"
-  [[ "$(stat -c '%u:%a:%h' "$UPDATE_UNIT")" == "$expected_owner:644:1" ]] || fail 'Ownership/modo del unit local-update cambió'
-  existing_update_unit="$(cat "$UPDATE_UNIT")"
-  [[ "$existing_update_unit" == "$UPDATE_UNIT_CONTENT" || "$existing_update_unit" == "$UPDATE_UNIT_OLD_CONTENT" ]] ||
-    fail 'El unit local-update contiene cambios ajenos'
-fi
+UPDATE_UNIT="$(root_path "$UPDATE_UNIT_REL")"
 printf '%s\n' "$UPDATE_UNIT_CONTENT" > "$UPDATE_UNIT"
 chmod 0644 "$UPDATE_UNIT"
 TRIGGER_SOCKET="$(root_path etc/systemd/system/server-dashboard-admin-update-trigger.socket)"
