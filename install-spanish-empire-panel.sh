@@ -1436,6 +1436,10 @@ if [[ ! -f "$CONF" ]]; then
   cat > "$CONF" <<EOF
 # Miura Panel configuration. Updates preserve this file.
 DASHBOARD_MODE=$MODE
+DASHBOARD_HTTP_BIND_IP=0.0.0.0
+DASHBOARD_ALLOWED_NETWORKS=127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+DASHBOARD_ADMIN_BIND_IP=127.0.0.1
+# Legacy setting retained for older admin setup tools; HTTPS stays loopback-only by default.
 DASHBOARD_BIND_IP=127.0.0.1
 DASHBOARD_PORT=8766
 DASHBOARD_SMART=1
@@ -1452,24 +1456,20 @@ import os, pathlib, stat, sys, tempfile
 path=pathlib.Path(sys.argv[1])
 original=path.read_bytes()
 lines=original.splitlines(keepends=True)
-mode_keys=[]; bind_keys=[]
+mode_keys=[]; bind_keys=[]; network_keys=[]; admin_bind_keys=[]; http_bind_keys=[]
 for index,line in enumerate(lines):
     key, sep, value=line.strip().partition(b'=')
     if sep and key.strip()==b'DASHBOARD_MODE': mode_keys.append(index)
     if sep and key.strip()==b'DASHBOARD_BIND_IP': bind_keys.append(index)
-if len(mode_keys)>1 or len(bind_keys)>1:
-    raise SystemExit('La configuración tiene claves de modo o dirección duplicadas; cancelo')
+    if sep and key.strip()==b'DASHBOARD_ALLOWED_NETWORKS': network_keys.append(index)
+    if sep and key.strip()==b'DASHBOARD_ADMIN_BIND_IP': admin_bind_keys.append(index)
+    if sep and key.strip()==b'DASHBOARD_HTTP_BIND_IP': http_bind_keys.append(index)
+if any(len(keys)>1 for keys in (mode_keys,bind_keys,network_keys,admin_bind_keys,http_bind_keys)):
+    raise SystemExit('La configuración contiene claves de modo o red duplicadas; cancelo')
 changed=False
 if not mode_keys:
     lines.append((b'' if not original or original.endswith(b'\n') else b'\n')+b'DASHBOARD_MODE=normal\n')
     changed=True
-if bind_keys:
-    index=bind_keys[0]
-    key, sep, value=lines[index].strip().partition(b'=')
-    if value.strip().strip(b'"').strip(b"'")==b'0.0.0.0':
-        ending=b'\n' if lines[index].endswith(b'\n') else b''
-        lines[index]=key+b'=127.0.0.1'+ending
-        changed=True
 updated=b''.join(lines)
 if not changed: raise SystemExit(0)
 st=path.stat()

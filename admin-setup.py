@@ -766,10 +766,10 @@ def main():
     try:port=int(cfg.get('DASHBOARD_PORT','8766'))+1
     except ValueError:die('DASHBOARD_PORT no es válido')
     if not 1<=port<=65535:die('Puerto de administración inválido')
-    bind=cfg.get('DASHBOARD_BIND_IP','127.0.0.1')
+    bind=cfg.get('DASHBOARD_ADMIN_BIND_IP',cfg.get('DASHBOARD_BIND_IP','127.0.0.1'))
     if bind!='0.0.0.0':
         try:ipaddress.IPv4Address(bind)
-        except ValueError:die('DASHBOARD_BIND_IP debe ser una IPv4 o 0.0.0.0')
+        except ValueError:die('DASHBOARD_ADMIN_BIND_IP debe ser una IPv4 o 0.0.0.0')
     gid,uid=ensure_prerequisites(skip_unit=True)
     for directory in (ROOT,STATE,WEB):
         if directory.is_symlink() or (directory.exists() and not directory.is_dir()):

@@ -76,7 +76,7 @@ def dashboard_mode(config_path=CONFIG):
 
 config=json.loads(CONF.read_text(encoding='utf-8'))
 web_conf=live.load_dashboard_config()
-BIND=web_conf.get('DASHBOARD_BIND_IP','127.0.0.1')
+BIND=web_conf.get('DASHBOARD_ADMIN_BIND_IP',web_conf.get('DASHBOARD_BIND_IP','127.0.0.1'))
 PORT=int(config.get('port',int(web_conf.get('DASHBOARD_PORT','8766'))+1))
 ALLOWED_DOMAIN=config.get('domain') or ''
 SS=collections.defaultdict(list)

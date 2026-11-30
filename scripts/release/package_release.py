@@ -102,8 +102,12 @@ def test_demo_install(installer: pathlib.Path, version: str) -> None:
         text = config.read_text(encoding="utf-8")
         if "DASHBOARD_MODE=demo" not in text:
             fail("instalador no creó modo demo")
-        if "DASHBOARD_BIND_IP=127.0.0.1" not in text:
-            fail("instalación nueva no usa bind local por defecto")
+        if "DASHBOARD_HTTP_BIND_IP=0.0.0.0" not in text:
+            fail("instalación nueva no habilita HTTP en LAN")
+        if "DASHBOARD_ALLOWED_NETWORKS=127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16" not in text:
+            fail("instalación nueva no limita HTTP a loopback y redes privadas")
+        if "DASHBOARD_ADMIN_BIND_IP=127.0.0.1" not in text:
+            fail("instalación nueva no conserva HTTPS administrativo local por defecto")
         config.write_text(text + "DASHBOARD_TITLE=Release smoke test\n", encoding="utf-8")
         subprocess.run(["bash", str(installer), "--upgrade"], env=env, check=True)
         after = config.read_text(encoding="utf-8")
