@@ -492,6 +492,9 @@ DEMO_HISTORY = [{"ts": 1760000000 - n * 300, "time": "2025-10-09T12:00:00+02:00"
 
 
 class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(WEB_DIR), **kwargs)
+
     def _request_path(self):
         path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
         return posixpath.normpath("/" + path.lstrip("/"))
@@ -626,5 +629,4 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    os.chdir(WEB_DIR)
     ThreadingHTTPServer((BIND_IP, PORT), Handler).serve_forever()
