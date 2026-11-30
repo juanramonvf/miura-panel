@@ -206,7 +206,7 @@ class ReleaseArtifactTests(unittest.TestCase):
             self.run_installer(prefix, "--upgrade")
             upgraded = conf.read_text(encoding="utf-8")
             self.assertIn("DASHBOARD_MODE=demo", upgraded)
-            self.assertIn("DASHBOARD_BIND_IP=127.0.0.1", upgraded)
+            self.assertIn("DASHBOARD_BIND_IP=0.0.0.0", upgraded)
             self.assertIn("DASHBOARD_PORT=8891", upgraded)
             self.assertIn("DASHBOARD_TITLE=Keep this title", upgraded)
             self.assertEqual(json.loads((web / "version.json").read_text())["version"], self.version)
@@ -249,7 +249,7 @@ class ReleaseArtifactTests(unittest.TestCase):
             module = importlib.util.module_from_spec(spec)
             with patch.dict(os.environ, {"MIURA_ROOT_PREFIX": str(prefix)}):
                 spec.loader.exec_module(module)
-            server = module.ThreadingHTTPServer(("127.0.0.1", 0), module.Handler)
+            server = module.NetworkRestrictedHTTPServer(("127.0.0.1", 0), module.Handler)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -293,9 +293,9 @@ class ReleaseArtifactTests(unittest.TestCase):
                  patch.dict(os.environ, {"MIURA_ROOT_PREFIX": str(prefix)}):
                 spec.loader.exec_module(module)
             self.assertEqual(module.MODE, "demo")
-            self.assertEqual(module.BIND_IP, "127.0.0.1")
+            self.assertEqual(module.BIND_IP, "0.0.0.0")
 
-            server = module.ThreadingHTTPServer(("127.0.0.1", 0), module.Handler)
+            server = module.NetworkRestrictedHTTPServer(("127.0.0.1", 0), module.Handler)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             base = f"http://127.0.0.1:{server.server_address[1]}"

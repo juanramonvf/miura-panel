@@ -48,9 +48,30 @@ if MODE not in ("normal", "demo"):
     # panel on fictional data instead of exposing live host metrics.
     MODE = "demo"
 
-# The read-only HTTP service has no login. Keep it local unless an operator
-# explicitly configures a reachable address.
-BIND_IP = _CONFIG.get("DASHBOARD_BIND_IP", "127.0.0.1")
+# The read-only HTTP service is reachable on LAN interfaces by default, but
+# rejects every peer outside the configured IPv4 allowlist.
+BIND_IP = _CONFIG.get("DASHBOARD_HTTP_BIND_IP", _CONFIG.get("DASHBOARD_BIND_IP", "127.0.0.1"))
+DEFAULT_ALLOWED_NETWORKS = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+AUTHORIZED_NETWORKS = tuple(ipaddress.ip_network(item) for item in DEFAULT_ALLOWED_NETWORKS.split(","))
+
+
+def parse_allowed_networks(value=None):
+    raw = DEFAULT_ALLOWED_NETWORKS if value is None else value
+    try:
+        parts = [part.strip() for part in raw.split(",") if part.strip()]
+        if not parts or len(parts) > 64:
+            return ()
+        networks = tuple(ipaddress.ip_network(part, strict=False) for part in parts)
+        if any(network.version != 4 or
+               not any(network.subnet_of(authorized) for authorized in AUTHORIZED_NETWORKS)
+               for network in networks):
+            return ()
+        return networks
+    except (AttributeError, ValueError):
+        return ()
+
+
+ALLOWED_NETWORKS = parse_allowed_networks(_CONFIG.get("DASHBOARD_ALLOWED_NETWORKS"))
 try:
     PORT = int(_CONFIG.get("DASHBOARD_PORT", "8766"))
 except ValueError:
@@ -628,5 +649,22 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
 
+class NetworkRestrictedHTTPServer(ThreadingHTTPServer):
+    """Reject non-authorized source networks before dispatching HTTP handlers."""
+
+    def __init__(self, server_address, RequestHandlerClass, allowed_networks=ALLOWED_NETWORKS):
+        self.allowed_networks = tuple(allowed_networks)
+        super().__init__(server_address, RequestHandlerClass)
+
+    def verify_request(self, request, client_address):
+        try:
+            peer = ipaddress.ip_address(client_address[0])
+        except ValueError:
+            return False
+        return peer.version == 4 and any(peer in network for network in self.allowed_networks)
+
+
 if __name__ == "__main__":
-    ThreadingHTTPServer((BIND_IP, PORT), Handler).serve_forever()
+    if not ALLOWED_NETWORKS:
+        raise SystemExit("DASHBOARD_ALLOWED_NETWORKS no es válida; acceso HTTP denegado")
+    NetworkRestrictedHTTPServer((BIND_IP, PORT), Handler).serve_forever()
