@@ -722,7 +722,10 @@ WantedBy=multi-user.target
                 connection.request("GET", "/admin-status.json", headers={"Cookie": cookie})
                 response = connection.getresponse()
                 self.assertEqual(response.status, 200)
-                self.assertEqual(json.loads(response.read()), {"enabled": True})
+                expected_status = json.loads(module.STATUS.read_text(encoding="utf-8"))
+                self.assertEqual(json.loads(response.read()), expected_status)
+                self.assertEqual(expected_status["enabled"], True)
+                self.assertEqual(expected_status["url"], f"https://127.0.0.1:{port}/configuracion")
                 connection.close()
 
                 connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)

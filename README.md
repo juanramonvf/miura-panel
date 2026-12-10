@@ -2,39 +2,24 @@
 
 Miura Panel presenta información del sistema mediante HTTP de solo lectura y permite configurar el acceso administrativo mediante HTTPS autenticado.
 
-## v1.0.45 candidate
+## v1.0.46 candidate
 
-En instalaciones limpias `--normal`, el panel HTTP escucha en las interfaces IPv4 para permitir acceso desde la red local; limita los clientes a `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12` y `192.168.0.0/16`. Configura `DASHBOARD_ALLOWED_NETWORKS` con CIDR más precisos si quieres restringirlo a segmentos concretos. Los clientes fuera de esa lista se rechazan antes de atender HTTP; Miura no abre puertos del firewall.
+En una instalación nueva normal, el instalador ofrece el asistente de primer arranque: define los CIDR autorizados desde LAN/VPN (sin tocar el firewall) y permite activar opcionalmente la administración HTTPS. La lista admite redes loopback, privadas RFC1918 y CGNAT/Tailscale; por defecto se aplica RFC1918 para LAN y puedes añadir la red VPN que realmente uses. No acepta CIDR públicos.
 
-La administración HTTPS sigue deshabilitada hasta su configuración explícita, usa su propio bind (`DASHBOARD_ADMIN_BIND_IP`, loopback por defecto) y exige credenciales. Configurar el bind HTTP no activa ni amplía la administración HTTPS.
+Si habilitas HTTPS, el mismo asistente crea la cuenta administradora, configura el certificado y valida el endpoint antes de activar el servicio. Puedes usar un certificado local autofirmado, un PEM existente o Let’s Encrypt. El HTTPS escucha en las interfaces de red, pero aplica la allowlist y exige sesión autenticada. El instalador no abre puertos ni cambia reglas de firewall. Al terminar muestra las URL HTTP y HTTPS exactas; el panel HTTP muestra un enlace a administración HTTPS cuando está activa.
 
 Verifica y ejecuta el instalador autocontenido:
 
 ```sh
-(cd dist && sha256sum -c install-spanish-empire-panel-v1.0.45.sh.sha256)
-sudo ./dist/install-spanish-empire-panel-v1.0.45.sh --normal
+(cd dist && sha256sum -c install-spanish-empire-panel-v1.0.46.sh.sha256)
+sudo ./dist/install-spanish-empire-panel-v1.0.46.sh --normal
 ```
 
-Al terminar, configura el administrador desde la consola local:
+La administración puede omitirse y configurarse más adelante desde consola con `sudo miura-panel-admin-setup`. Sin una terminal interactiva, el instalador no solicita credenciales ni activa HTTPS; la vista HTTP mantiene el modo de solo lectura.
 
-```sh
-sudo miura-panel-admin-setup
-```
+El comando de actualización es `sudo miura-panel-update`. Se conserva `spanish-empire-panel-update` por compatibilidad con unidades antiguas.
 
-El asistente pide el correo y la contraseña, y después configura el certificado. El certificado local es la opción predeterminada; el navegador mostrará una advertencia que requiere aceptar o importar el certificado. Con la configuración inicial, el panel HTTPS está en `https://127.0.0.1:8767/` y solo es accesible desde el servidor. Para permitir administración remota, configura `DASHBOARD_ADMIN_BIND_IP` con una dirección privada específica y limita su alcance de red; la autenticación HTTPS sigue siendo obligatoria. Miura Panel no abre puertos del firewall.
-
-La unidad administrativa se habilita únicamente después de guardar las credenciales y comprobar que el login HTTPS responde. El instalador no activa administración en modo demo; `DASHBOARD_MODE=demo` se conserva en las actualizaciones. Cambia deliberadamente a modo normal antes de configurar HTTPS.
-
-En una actualización, el asistente reconoce solo el perfil de unidad administrado y los overrides heredados permitidos. Guarda una copia con permisos restringidos antes de migrarlos al perfil actual; los cambios desconocidos se dejan intactos y bloquean la activación. Si falla la comprobación HTTPS, restaura la unidad heredada y las credenciales anteriores.
-
-Si `sep-admin` pertenece al grupo heredado `server-dashboard`, el instalador retira solo esa pertenencia después de crear el respaldo. Conserva cualquier otro miembro del grupo y revierte la pertenencia si falla la actualización. El servicio sigue usando los grupos de lectura y preferencias explícitos de systemd.
-
-```sh
-sudo ./install-spanish-empire-panel-v1.0.45.sh --upgrade
-sudo ./install-spanish-empire-panel-v1.0.45.sh --rollback
-```
-
-Las actualizaciones conservan `/etc/server-dashboard.conf`, las credenciales cifradas mediante hash, los certificados y el estado administrativo. Las copias se guardan bajo `/var/backups/server-dashboard/`. El rollback restaura la unidad de la versión anterior; si esa versión no incluía administración HTTPS, conserva los datos y deja el acceso desactivado.
+Las actualizaciones no repiten el asistente ni vuelven a pedir credenciales. Conservan `/etc/server-dashboard.conf`, credenciales (hash/salt), certificados, redes y estado administrativo. El rollback conserva los mismos límites de propiedad y datos que el instalador anterior.
 
 ## Pruebas aisladas
 

@@ -96,7 +96,10 @@ class NetworkBindPolicyTests(unittest.TestCase):
         self.assertIn("DASHBOARD_ADMIN_BIND_IP", admin)
         self.assertIn("def do_POST", admin)
         self.assertIn("verify_password", admin)
-        self.assertIn("DASHBOARD_ADMIN_BIND_IP=127.0.0.1", (ROOT / "install-spanish-empire-panel.sh").read_text(encoding="utf-8"))
+        installer = (ROOT / "install-spanish-empire-panel.sh").read_text(encoding="utf-8")
+        self.assertIn("ADMIN_BIND_IP_VALUE='127.0.0.1'", installer)
+        self.assertIn("DASHBOARD_ADMIN_BIND_IP=$ADMIN_BIND_IP_VALUE", installer)
+        self.assertIn("ADMIN_BIND_IP_VALUE='0.0.0.0'", installer)
 
 
 if __name__ == "__main__":

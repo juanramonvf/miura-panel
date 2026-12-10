@@ -37,6 +37,11 @@ ROOT_PREFIX_DB_SNAPSHOT=''
 ROOT_PREFIX_DB_MUTATED=0
 CONF_CREATED=0
 CONF_MODIFIED=0
+DEFAULT_ALLOWED_NETWORKS='127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'
+ALLOWED_NETWORKS_VALUE="$DEFAULT_ALLOWED_NETWORKS"
+ADMIN_BIND_IP_VALUE='127.0.0.1'
+INTERACTIVE=0
+[[ -r /dev/tty && -w /dev/tty ]] && INTERACTIVE=1
 OLD_WEB=''
 OLD_HOLDER=''
 snapshot_root_prefix_accounts() {
@@ -447,7 +452,7 @@ for rel in \
   usr/local/sbin/sep-admin-fleet.py usr/local/sbin/miura-panel-fleet \
   usr/local/sbin/miura-panel-fleet-docker usr/local/sbin/spanish-empire-panel-fleet-receiver \
   usr/local/sbin/server-dashboard-docker-action.py usr/local/sbin/server-dashboard-docker-updates.py \
-  usr/local/sbin/spanish-empire-panel-update \
+  usr/local/sbin/miura-panel-update usr/local/sbin/spanish-empire-panel-update \
   var/backups/server-dashboard/latest \
   etc/systemd/system/server-dashboard-web.service \
   etc/systemd/system/server-dashboard-collector.service \
@@ -832,6 +837,7 @@ managed = {
     'usr/local/sbin/spanish-empire-panel-fleet-receiver',
     'usr/local/sbin/server-dashboard-docker-action.py',
     'usr/local/sbin/server-dashboard-docker-updates.py',
+    'usr/local/sbin/miura-panel-update',
     'usr/local/sbin/spanish-empire-panel-update',
     'usr/local/sbin/server-dashboard-admin-update-trigger',
     'usr/local/sbin/miura-panel-uninstall',
@@ -1078,6 +1084,30 @@ else
   [[ ! -f "$WEB/version.json" ]] || fail 'Ya existe una instalación; usa --upgrade o --rollback'
 fi
 
+if [[ -z "$ROOT_PREFIX" && $UPGRADE -eq 0 && "$MODE" == normal && $INTERACTIVE -eq 1 ]]; then
+  ADMIN_BIND_IP_VALUE='0.0.0.0'
+  printf '\nAcceso de red Miura Panel (no se modifica el firewall).\n' >&2
+  printf 'Se admiten loopback, LAN RFC1918 y VPN CGNAT/Tailscale; CIDR público se rechaza.\n' >&2
+  read -r -p "CIDR permitidos separados por comas [$DEFAULT_ALLOWED_NETWORKS]: " ALLOWED_NETWORKS_INPUT </dev/tty
+  ALLOWED_NETWORKS_VALUE="${ALLOWED_NETWORKS_INPUT:-$DEFAULT_ALLOWED_NETWORKS}"
+  if ! ALLOWED_NETWORKS_VALUE="$(/usr/bin/python3 - "$ALLOWED_NETWORKS_VALUE" <<'PYNET'
+import ipaddress,sys
+allowed=tuple(ipaddress.ip_network(v) for v in ('127.0.0.0/8','10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','100.64.0.0/10'))
+parts=[p.strip() for p in sys.argv[1].split(',') if p.strip()]
+if not parts or len(parts)>64: raise SystemExit('Especifica entre 1 y 64 redes CIDR')
+parsed=[]
+for part in parts:
+ net=ipaddress.ip_network(part,strict=False)
+ if net.version!=4 or not any(net.subnet_of(parent) for parent in allowed):
+  raise SystemExit('CIDR no permitido; usa solo loopback, RFC1918 o CGNAT/Tailscale')
+ if net not in parsed: parsed.append(net)
+print(','.join(map(str,parsed)))
+PYNET
+)"; then
+    fail 'No se pudo validar la lista de redes autorizadas'
+  fi
+fi
+
 VERSION_FILE="$SCRIPT_DIR/version.json"
 if [[ ! -f "$VERSION_FILE" ]]; then
   # Version metadata is shipped with the source bundle and never fetched here.
@@ -1183,6 +1213,7 @@ BACKUP_PATHS=(
   usr/local/sbin/spanish-empire-panel-fleet-receiver
   usr/local/sbin/server-dashboard-docker-action.py
   usr/local/sbin/server-dashboard-docker-updates.py
+  usr/local/sbin/miura-panel-update
   usr/local/sbin/spanish-empire-panel-update
   usr/local/sbin/server-dashboard-admin-update-trigger
   usr/local/sbin/miura-panel-uninstall
@@ -1227,7 +1258,8 @@ managed = {
     'usr/local/sbin/spanish-empire-panel-admin-setup', 'usr/local/sbin/sep-admin-fleet.py',
     'usr/local/sbin/miura-panel-fleet', 'usr/local/sbin/miura-panel-fleet-docker',
     'usr/local/sbin/spanish-empire-panel-fleet-receiver', 'usr/local/sbin/server-dashboard-docker-action.py',
-    'usr/local/sbin/server-dashboard-docker-updates.py', 'usr/local/sbin/spanish-empire-panel-update',
+    'usr/local/sbin/server-dashboard-docker-updates.py', 'usr/local/sbin/miura-panel-update',
+    'usr/local/sbin/spanish-empire-panel-update',
     'usr/local/sbin/server-dashboard-admin-update-trigger', 'usr/local/sbin/miura-panel-uninstall',
     'usr/local/sbin/uninstall-server-dashboard.sh',
 }
@@ -1412,7 +1444,7 @@ declare -A ALIASES=(
   [admin-fleet.py]=sep-admin-fleet.py [fleet.py]=miura-panel-fleet
   [fleet-docker.py]=miura-panel-fleet-docker [fleet-receiver.py]=spanish-empire-panel-fleet-receiver
   [docker-action.py]=server-dashboard-docker-action.py [docker-updates.py]=server-dashboard-docker-updates.py
-  [update.py]=spanish-empire-panel-update
+  [update.py]=miura-panel-update
   [admin-update-trigger.py]=server-dashboard-admin-update-trigger
   [miura-uninstall.py]=miura-panel-uninstall
 )
@@ -1429,6 +1461,10 @@ for src in "${!ALIASES[@]}"; do
     install -m 0750 "$SCRIPT_DIR/$src" "$BIN/${ALIASES[$src]}"
   fi
 done
+# Keep the historical name for systemd units shipped by older releases.
+if [[ -f "$SCRIPT_DIR/update.py" ]]; then
+  install -m 0750 "$SCRIPT_DIR/update.py" "$BIN/spanish-empire-panel-update"
+fi
 
 if [[ ! -f "$CONF" ]]; then
   CONF_CREATED=1
@@ -1437,9 +1473,9 @@ if [[ ! -f "$CONF" ]]; then
 # Miura Panel configuration. Updates preserve this file.
 DASHBOARD_MODE=$MODE
 DASHBOARD_HTTP_BIND_IP=0.0.0.0
-DASHBOARD_ALLOWED_NETWORKS=127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
-DASHBOARD_ADMIN_BIND_IP=127.0.0.1
-# Legacy setting retained for older admin setup tools; HTTPS stays loopback-only by default.
+DASHBOARD_ALLOWED_NETWORKS=$ALLOWED_NETWORKS_VALUE
+DASHBOARD_ADMIN_BIND_IP=$ADMIN_BIND_IP_VALUE
+# Legacy setting retained for older admin setup tools; the admin service also enforces the CIDR allowlist.
 DASHBOARD_BIND_IP=127.0.0.1
 DASHBOARD_PORT=8766
 DASHBOARD_SMART=1
@@ -1733,11 +1769,50 @@ fi
 rm -rf "$OLD_HOLDER"
 OLD_WEB=''
 OLD_HOLDER=''
+if [[ -z "$ROOT_PREFIX" && $UPGRADE -eq 0 && "$MODE" == normal ]]; then
+  if ((INTERACTIVE)); then
+    read -r -p '¿Configurar ahora la administración HTTPS? [S/n] ' ENABLE_ADMIN </dev/tty
+    case "${ENABLE_ADMIN,,}" in
+      n|no)
+        printf 'Administración HTTPS desactivada; HTTP seguirá siendo de solo lectura.\n'
+        ;;
+      ''|s|si|sí|y|yes)
+        if ! "$BIN/miura-panel-admin-setup" </dev/tty; then
+          printf 'La instalación HTTP terminó, pero no se pudo activar la administración HTTPS.\n' >&2
+          printf 'No se guardó ni activó una configuración administrativa incompleta.\n' >&2
+        fi
+        ;;
+      *)
+        printf 'Opción no reconocida; la administración HTTPS permanece desactivada.\n' >&2
+        ;;
+    esac
+  else
+    printf 'Sin terminal interactiva: no se solicitaron credenciales ni se activó administración HTTPS.\n'
+    printf 'Para configurarla más tarde: sudo miura-panel-admin-setup\n'
+  fi
+fi
 printf 'Miura Panel v%s instalado en modo %s. Copia previa: %s\n' "$VERSION" "$MODE" "$BACKUP"
 if [[ "$MODE" == demo ]]; then
-  printf 'La administración HTTPS permanece desactivada en modo demo. Cambia explícitamente a modo normal antes de configurarla.\n'
-elif [[ ! -f "$(root_path etc/spanish-empire-panel/admin-enabled)" ]]; then
-  printf 'Para activar administración HTTPS por primera vez, ejecuta: sudo miura-panel-admin-setup\n'
-  printf 'El asistente configurará credenciales y certificado antes de habilitar el servicio HTTPS.\n'
+  printf 'La administración HTTPS permanece desactivada en modo demo.\n'
+fi
+if [[ "$MODE" == normal ]]; then
+  HTTP_PORT="$(/usr/bin/python3 - "$CONF" <<'PYPORT'
+import sys
+port='8766'
+for line in open(sys.argv[1],encoding='utf-8'):
+ key,sep,value=line.strip().partition('=')
+ if sep and key.strip()=='DASHBOARD_PORT': port=value.strip().strip('"').strip("'")
+print(port)
+PYPORT
+)"
+  printf 'Accesos HTTP de solo lectura:\n  http://127.0.0.1:%s/\n' "$HTTP_PORT"
+  if command -v ip >/dev/null 2>&1; then
+    if ! ip -o -4 addr show scope global 2>/dev/null | awk -v port="$HTTP_PORT" '{split($4,a,"/"); print "  http://" a[1] ":" port "/"}'; then
+      printf '  No se pudieron enumerar las interfaces; consulta la dirección LAN/VPN del servidor.\n'
+    fi
+  fi
+  if [[ -f "$(root_path etc/spanish-empire-panel/admin-enabled)" ]]; then
+    printf 'La administración HTTPS está habilitada y su enlace aparece en el panel HTTP.\n'
+  fi
 fi
 exit 0

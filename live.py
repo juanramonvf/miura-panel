@@ -52,7 +52,8 @@ if MODE not in ("normal", "demo"):
 # rejects every peer outside the configured IPv4 allowlist.
 BIND_IP = _CONFIG.get("DASHBOARD_HTTP_BIND_IP", _CONFIG.get("DASHBOARD_BIND_IP", "127.0.0.1"))
 DEFAULT_ALLOWED_NETWORKS = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-AUTHORIZED_NETWORKS = tuple(ipaddress.ip_network(item) for item in DEFAULT_ALLOWED_NETWORKS.split(","))
+AUTHORIZED_NETWORKS = tuple(ipaddress.ip_network(item) for item in
+    (*DEFAULT_ALLOWED_NETWORKS.split(","), "100.64.0.0/10"))
 
 
 def parse_allowed_networks(value=None):
@@ -66,6 +67,9 @@ def parse_allowed_networks(value=None):
                not any(network.subnet_of(authorized) for authorized in AUTHORIZED_NETWORKS)
                for network in networks):
             return ()
+        loopback=ipaddress.ip_network('127.0.0.0/8')
+        if not any(loopback.subnet_of(network) for network in networks):
+            networks=(loopback,*networks)
         return networks
     except (AttributeError, ValueError):
         return ()
