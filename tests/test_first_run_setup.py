@@ -102,6 +102,23 @@ class FirstRunSetupTests(unittest.TestCase):
         self.assertIn("miura-panel-admin-setup", script)
         self.assertIn("if [[ -z \"$ROOT_PREFIX\" && $UPGRADE -eq 0 && \"$MODE\" == normal ]]; then", script)
 
+    def test_installer_lists_discovered_interfaces_and_tailscale_peer_selection_without_broad_range(self):
+        script = (ROOT / "install-spanish-empire-panel.sh").read_text(encoding="utf-8")
+        self.assertIn("from network_access import discover_access_candidates", script)
+        self.assertIn("Números separados por comas; intro = solo loopback", script)
+        self.assertIn("100.64.0.0/10')", script)
+        self.assertIn("net.prefixlen!=32", script)
+        self.assertIn("DEFAULT_ALLOWED_NETWORKS='127.0.0.0/8'", script)
+        self.assertIn("HTTPS admin (loopback 127.0.0.1): %s", script)
+        self.assertIn("el login /login vuelve a /configuracion", script)
+        helper = (ROOT / "network_access.py").read_text(encoding="utf-8")
+        for excluded in ("docker", "br-", "veth", "podman", "cni", "virbr"):
+            self.assertIn(excluded, helper)
+
+    def test_interactive_wizard_requires_a_real_stdin_tty(self):
+        script = (ROOT / "install-spanish-empire-panel.sh").read_text(encoding="utf-8")
+        self.assertIn("[[ -t 0 && -r /dev/tty && -w /dev/tty ]] && INTERACTIVE=1", script)
+
     def test_interface_enumeration_failure_does_not_abort_systemd_update_install(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -118,7 +135,9 @@ class FirstRunSetupTests(unittest.TestCase):
                 cwd=ROOT, env=env, capture_output=True, text=True, timeout=90,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("No se pudieron enumerar", result.stdout)
+            config = (root / "root/etc/server-dashboard.conf").read_text(encoding="utf-8")
+            self.assertIn("DASHBOARD_ALLOWED_NETWORKS=127.0.0.0/8\n", config)
+            self.assertIn("No se detectaron redes LAN/VPN seguras", (ROOT / "install-spanish-empire-panel.sh").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

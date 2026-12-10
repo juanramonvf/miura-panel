@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import os
 import pwd
 import grp
@@ -19,7 +20,7 @@ DATA_FILES = tuple("/var/www/server-dashboard/" + name for name in
                    ("data.json", "history.json", "docker-updates.json", "panel-update.json",
                     "fleet-role.json", "admin-status.json"))
 PURGE_DATA = (*DATA, *DATA_FILES)
-CONFIG = ("/etc/server-dashboard.conf", "/etc/spanish-empire-panel")
+CONFIG_PATH = "/etc/server-dashboard.conf"
 UNITS = ("server-dashboard-web.service", "server-dashboard-collector.service",
          "server-dashboard-collector.timer", "server-dashboard-admin.service",
          "server-dashboard-admin-local-update.service", "server-dashboard-admin-update-trigger.socket",
@@ -32,7 +33,7 @@ ALIASES = ("server-dashboard-collect.py", "server-dashboard-live.py", "server-da
 WEB_FILES = ("version.json", "index.html", "admin.html", "admin-login.html", "admin-reset.html",
              "assets/sep-logo.png", "collect.py", "live.py", "admin-web.py", "admin-setup.py",
              "admin-fleet.py", "fleet.py", "fleet-docker.py", "fleet-receiver.py",
-             "docker-action.py", "docker-updates.py", "update.py", "miura-uninstall.py")
+             "docker-action.py", "docker-updates.py", "update.py", "miura-uninstall.py", "network_access.py")
 OWNED_PATHS = ({"/var/www/server-dashboard/" + n for n in WEB_FILES} |
                {"/usr/local/sbin/" + n for n in ALIASES} |
                {"/etc/systemd/system/" + n for n in UNITS})
@@ -84,10 +85,52 @@ def plan(manifest, purge=False):
     if not isinstance(files, dict): raise UnsafeState("invalid ownership manifest")
     for path, entry in files.items(): validate_entry(path, entry)
     created_users, created_groups = account_provenance(manifest)
+    config_entry = manifest.get("config")
+    if config_entry is not None:
+        validate_config_entry(config_entry)
     remove_paths = set(files)
     if not purge: remove_paths.discard("/usr/local/sbin/miura-panel-uninstall")
     return {"remove_paths": sorted(remove_paths), "purge_paths": list(PURGE_DATA) if purge else [],
+            "purge_config": [CONFIG_PATH] if purge and config_entry is not None else [],
             "remove_users": sorted(created_users), "remove_groups": sorted(created_groups)}
+
+def validate_config_entry(entry):
+    if not isinstance(entry, dict) or set(entry) != {"sha256", "uid", "gid", "mode"}:
+        raise UnsafeState("invalid Miura config ownership record")
+    if not isinstance(entry["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]):
+        raise UnsafeState("invalid Miura config digest")
+    if any(type(entry[k]) is not int or entry[k] < 0 for k in ("uid", "gid", "mode")):
+        raise UnsafeState("invalid Miura config metadata")
+    return entry
+
+
+def config_entry_for(path):
+    p = target(path)
+    if not p.is_file() or p.is_symlink():
+        return None
+    st = p.lstat()
+    if st.st_nlink != 1 or st.st_mode & 0o022:
+        return None
+    return {"sha256": hashlib.sha256(p.read_bytes()).hexdigest(), "uid": st.st_uid,
+            "gid": st.st_gid, "mode": st.st_mode & 0o7777}
+
+
+def remove_owned_config(path, entry):
+    if path != CONFIG_PATH:
+        raise UnsafeState("config path is not on the Miura allowlist")
+    entry = validate_config_entry(entry)
+    p = target(path)
+    try:
+        st = p.lstat()
+    except FileNotFoundError:
+        return
+    if (not stat.S_ISREG(st.st_mode) or p.is_symlink() or st.st_nlink != 1 or
+            st.st_uid != entry["uid"] or st.st_gid != entry["gid"] or
+            (st.st_mode & 0o7777) != entry["mode"] or
+            hashlib.sha256(p.read_bytes()).hexdigest() != entry["sha256"]):
+        raise UnsafeState("Miura config changed or ownership ambiguous; preserving")
+    p.unlink()
+
 
 def remove_purge_path(path):
     p = target(path)
@@ -164,6 +207,24 @@ def record():
             st = p.stat()
             files[rel] = {"sha256": hashlib.sha256(p.read_bytes()).hexdigest(), "uid": st.st_uid,
                           "gid": st.st_gid, "mode": st.st_mode & 0o7777}
+    config_entry = None
+    if os.getenv("MIURA_CONF_CREATED") == "1":
+        config_entry = config_entry_for(CONFIG_PATH)
+    else:
+        prior = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
+        prior_config = prior.get("config")
+        if prior_config is not None:
+            try:
+                validate_config_entry(prior_config)
+                p = target(CONFIG_PATH)
+                st = p.lstat()
+                if (stat.S_ISREG(st.st_mode) and not p.is_symlink() and st.st_nlink == 1 and
+                    st.st_uid == prior_config["uid"] and st.st_gid == prior_config["gid"] and
+                    (st.st_mode & 0o7777) == prior_config["mode"] and
+                    hashlib.sha256(p.read_bytes()).hexdigest() == prior_config["sha256"]):
+                    config_entry = prior_config
+            except (UnsafeState, OSError):
+                pass
     created_users = sorted(previous_users | ({"sep-admin"} if os.getenv("MIURA_CREATED_USER") == "1" else set()))
     created_groups = sorted(previous_groups | {n for n, env in (("sep-admin", "MIURA_CREATED_ADMIN_GROUP"),
                                                                  ("server-dashboard-read", "MIURA_CREATED_READ_GROUP"),
@@ -171,6 +232,8 @@ def record():
                             if os.getenv(env) == "1"})
     manifest = {"schema": 2, "product": "miura-panel", "files": files,
                 "created_users": created_users, "created_groups": created_groups}
+    if config_entry is not None:
+        manifest["config"] = config_entry
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp"); tmp.write_text(json.dumps(manifest, sort_keys=True) + "\n", encoding="utf-8")
     os.chmod(tmp, 0o600); os.replace(tmp, out)
@@ -201,7 +264,10 @@ def run(purge=False):
         target(p).unlink(missing_ok=True)
     if purge:
         for p in actions["purge_paths"]: remove_purge_path(p)
-        # Configuration contains operator choices and is retained even on purge.
+        config_entry = manifest.get("config")
+        if config_entry is not None:
+            remove_owned_config(CONFIG_PATH, config_entry)
+        # Configuration without an exact installer-owned fingerprint remains preserved.
         # Delete only accounts explicitly recorded as created by this installer,
         # and only while their dedicated primary group/shell/home still match.
         for user in actions["remove_users"] if ROOT == Path("/") else []:

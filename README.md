@@ -2,24 +2,24 @@
 
 Miura Panel presenta información del sistema mediante HTTP de solo lectura y permite configurar el acceso administrativo mediante HTTPS autenticado.
 
-## v1.0.46 candidate
+## v1.0.47 candidate
 
-En una instalación nueva normal, el instalador ofrece el asistente de primer arranque: define los CIDR autorizados desde LAN/VPN (sin tocar el firewall) y permite activar opcionalmente la administración HTTPS. La lista admite redes loopback, privadas RFC1918 y CGNAT/Tailscale; por defecto se aplica RFC1918 para LAN y puedes añadir la red VPN que realmente uses. No acepta CIDR públicos.
+En una instalación nueva normal, el instalador ofrece el asistente de primer arranque: selecciona explícitamente las redes/interfases LAN, WireGuard (`wg*`), ZeroTier (`zt*`) y peers Tailscale descubiertos localmente; no toca el firewall. Docker, interfaces virtuales y loopback no se ofrecen. Cada peer Tailscale se autoriza individualmente (/32), nunca todo el rango CGNAT. Si no puede enumerar interfaces, ofrece introducir CIDR privados explícitos; el valor inicial queda solo en loopback.
 
 Si habilitas HTTPS, el mismo asistente crea la cuenta administradora, configura el certificado y valida el endpoint antes de activar el servicio. Puedes usar un certificado local autofirmado, un PEM existente o Let’s Encrypt. El HTTPS escucha en las interfaces de red, pero aplica la allowlist y exige sesión autenticada. El instalador no abre puertos ni cambia reglas de firewall. Al terminar muestra las URL HTTP y HTTPS exactas; el panel HTTP muestra un enlace a administración HTTPS cuando está activa.
 
 Verifica y ejecuta el instalador autocontenido:
 
 ```sh
-(cd dist && sha256sum -c install-spanish-empire-panel-v1.0.46.sh.sha256)
-sudo ./dist/install-spanish-empire-panel-v1.0.46.sh --normal
+(cd dist && sha256sum -c install-spanish-empire-panel-v1.0.47.sh.sha256)
+sudo ./dist/install-spanish-empire-panel-v1.0.47.sh --normal
 ```
 
 La administración puede omitirse y configurarse más adelante desde consola con `sudo miura-panel-admin-setup`. Sin una terminal interactiva, el instalador no solicita credenciales ni activa HTTPS; la vista HTTP mantiene el modo de solo lectura.
 
 El comando de actualización es `sudo miura-panel-update`. Se conserva `spanish-empire-panel-update` por compatibilidad con unidades antiguas.
 
-Las actualizaciones no repiten el asistente ni vuelven a pedir credenciales. Conservan `/etc/server-dashboard.conf`, credenciales (hash/salt), certificados, redes y estado administrativo. El rollback conserva los mismos límites de propiedad y datos que el instalador anterior.
+Las actualizaciones no repiten el asistente ni vuelven a pedir credenciales. Conservan `/etc/server-dashboard.conf`, credenciales (hash/salt), certificados, redes y estado administrativo. Si el primer ingreso de contraseñas no coincide, el asistente lo vuelve a solicitar. `--purge-data` solo elimina `/etc/server-dashboard.conf` si el manifiesto demuestra que Miura lo creó y el hash/propietario/modo siguen intactos; configuración ambigua o modificada queda preservada. Dependencias compartidas y archivos ajenos nunca se eliminan.
 
 ## Pruebas aisladas
 

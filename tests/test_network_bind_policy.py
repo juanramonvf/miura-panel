@@ -45,16 +45,15 @@ class NetworkBindPolicyTests(unittest.TestCase):
             self.run_installer(self.installer, prefix, "--normal")
             config = (prefix / CONF_REL).read_text(encoding="utf-8")
             self.assertIn("DASHBOARD_HTTP_BIND_IP=0.0.0.0\n", config)
-            self.assertIn(f"DASHBOARD_ALLOWED_NETWORKS={DEFAULT_ALLOWLIST}\n", config)
+            self.assertIn("DASHBOARD_ALLOWED_NETWORKS=127.0.0.0/8\n", config)
             self.assertIn("DASHBOARD_ADMIN_BIND_IP=127.0.0.1\n", config)
             self.assertFalse((prefix / "etc/server-dashboard/admin-enabled").exists())
             live = self.load_live(prefix)
             self.assertEqual(live.BIND_IP, "0.0.0.0")
-            self.assertEqual(live.ALLOWED_NETWORKS, live.parse_allowed_networks(DEFAULT_ALLOWLIST))
+            self.assertEqual(live.ALLOWED_NETWORKS, live.parse_allowed_networks("127.0.0.0/8"))
             server = live.NetworkRestrictedHTTPServer.__new__(live.NetworkRestrictedHTTPServer)
             server.allowed_networks = live.ALLOWED_NETWORKS
-            allowed = (("127.0.0.1", 50000), ("10.20.30.40", 50000),
-                       ("172.20.3.4", 50000), ("192.168.100.21", 50000))
+            allowed = (("127.0.0.1", 50000),)
             denied = (("8.8.8.8", 50000), ("203.0.113.7", 50000))
             for peer in allowed:
                 with self.subTest(peer=peer):

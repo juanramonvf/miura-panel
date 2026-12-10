@@ -653,6 +653,15 @@ def yes(prompt):
     return input(prompt+' [s/N]: ').strip().lower() in ('s','si','sí')
 
 
+def prompt_new_password():
+    while True:
+        password=getpass.getpass('Nueva contraseña (mínimo 12 caracteres): ')
+        again=getpass.getpass('Repite la contraseña: ')
+        if len(password)>=12 and len(password)<=128 and password==again:
+            return password
+        print('Las contraseñas no coinciden o su longitud no es válida; inténtalo de nuevo.')
+
+
 def cert_same_key(cert,key):
     try:
         a=subprocess.check_output(['openssl','x509','-in',str(cert),'-pubkey','-noout'],timeout=6)
@@ -834,15 +843,12 @@ def main():
             again_email=input('Repite el correo electrónico: ').strip().lower()
             if username != again_email:die('Los correos electrónicos no coinciden')
             if len(username)>254 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',username):die('Introduce un correo electrónico válido')
-            password=getpass.getpass('Nueva contraseña (mínimo 12 caracteres): ')
-            again=getpass.getpass('Repite la contraseña: ')
-            if len(password)<12 or len(password)>128 or password!=again:
-                die('Las contraseñas no coinciden o su longitud no es válida')
+            password=prompt_new_password()
             salt=secrets.token_hex(24)
             hashed=hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),510000).hex()
             old=json.loads(ADMIN.read_text()) if ADMIN.is_file() else {}
             auth={'username':username,'hash':hashed,'salt':salt,'port':port,'domain':old.get('domain','')}
-            del password,again
+            del password
         print('\nCERTIFICADO HTTPS:')
         print('  1) Certificado local automático (acceso local por defecto; el navegador pedirá confiar en él)')
         print('  2) Let’s Encrypt (dominio público y TCP/80 accesible durante la validación)')
