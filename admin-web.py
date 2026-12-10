@@ -804,7 +804,9 @@ if __name__=='__main__':
     # Solo usar el certificado y clave privados suministrados desde setup.
     if BIND=='0.0.0.0':
         print('AVISO: servidor HTTPS administrativo escuchando en todas las interfaces',file=sys.stderr)
-    httpd=ThreadingHTTPServer((BIND,PORT),Handler)
+    # Apply the same source CIDR policy as the read-only HTTP service before
+    # any HTTPS handler or authentication endpoint is dispatched.
+    httpd=live.NetworkRestrictedHTTPServer((BIND,PORT),Handler)
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version=ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(str(rooted('/etc/spanish-empire-panel/admin.crt')),

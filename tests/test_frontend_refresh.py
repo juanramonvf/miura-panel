@@ -122,10 +122,11 @@ const link = { hidden: true };
 const requests = [];
 const context = {
   $: selector => { assert.equal(selector, '#sepAdminLink'); return link; },
-  location: { protocol: 'https:', hostname: 'panel.example.test', port: '8767' },
+  location: { protocol: 'https:', hostname: 'panel.example.test', port: '8767', href: 'https://panel.example.test:8767/' },
+  URL,
   fetch: async url => {
     requests.push(url);
-    const data = url.startsWith('admin-status.json?') ? { enabled: true }
+    const data = url.startsWith('admin-status.json?') ? { enabled: true, url: 'https://panel.example.test:8767/configuracion' }
       : { authenticated: true, account: 'owner@example.test' };
     return { ok: true, json: async () => data };
   },

@@ -28,7 +28,7 @@ ALIASES = ("server-dashboard-collect.py", "server-dashboard-live.py", "server-da
            "miura-panel-admin-setup", "sep-admin-fleet.py", "miura-panel-fleet",
            "miura-panel-fleet-docker", "spanish-empire-panel-fleet-receiver",
            "server-dashboard-docker-action.py", "server-dashboard-docker-updates.py",
-           "spanish-empire-panel-update", "server-dashboard-admin-update-trigger", "miura-panel-uninstall")
+           "miura-panel-update", "spanish-empire-panel-update", "server-dashboard-admin-update-trigger", "miura-panel-uninstall")
 WEB_FILES = ("version.json", "index.html", "admin.html", "admin-login.html", "admin-reset.html",
              "assets/sep-logo.png", "collect.py", "live.py", "admin-web.py", "admin-setup.py",
              "admin-fleet.py", "fleet.py", "fleet-docker.py", "fleet-receiver.py",

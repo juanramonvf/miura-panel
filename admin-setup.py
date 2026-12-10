@@ -504,13 +504,28 @@ def activate_admin(bind,port):
         raise
 
 
-def complete_activation(gid=None):
+def complete_activation(auth=None,bind=None,gid=None):
+    if auth is None:
+        try:auth=json.loads(ADMIN.read_text(encoding='utf-8'))
+        except (OSError,ValueError):auth={}
+    if bind is None:
+        current_config=config()
+        bind=current_config.get('DASHBOARD_ADMIN_BIND_IP',current_config.get('DASHBOARD_BIND_IP','127.0.0.1'))
+    port=auth.get('port')
+    if port is None:
+        try:port=int(config().get('DASHBOARD_PORT','8766'))+1
+        except (OSError,TypeError,ValueError):port=8767
+    try:port=int(port)
+    except (TypeError,ValueError):port=8767
     can_chown=(os.getuid()==0 and not ROOT_PREFIX)
     if can_chown:
         atomic_write(MARK,b'enabled\n',0,0,read_only=True)
     else:
         atomic_write(MARK,b'enabled\n',read_only=True)
-    write_admin_status(b'{"enabled":true}\n')
+    host=auth.get('domain') or (bind if bind!='0.0.0.0' else '127.0.0.1')
+    url_host=f'[{host}]' if ':' in host else host
+    status={'enabled':True,'url':f"https://{url_host}:{port}/configuracion"}
+    write_admin_status((json.dumps(status,separators=(',',':'))+'\n').encode())
 
 
 def current_service_state():
@@ -671,7 +686,7 @@ def generate_selfsigned(host):
         persist_cert(tempcrt,tempkey)
     finally:
         tempcrt.unlink(missing_ok=True);tempkey.unlink(missing_ok=True)
-    return ''
+    return host
 
 
 def use_existing():
@@ -680,9 +695,15 @@ def use_existing():
     if not (cert.is_absolute() and key.is_absolute() and cert.is_file() and key.is_file()):
         die('Faltan archivos de certificado/clave')
     persist_cert(cert,key)
-    domain=input('Nombre DNS del certificado (vacío si solo tiene IP): ').strip().lower()
-    if domain and not re.fullmatch(r'[a-z0-9](?:[a-z0-9.-]{1,250}[a-z0-9])?',domain):
-        die('Nombre DNS inválido')
+    domain=input('Hostname DNS o IPv4 incluido en el certificado para la URL HTTPS: ').strip().lower()
+    if not domain:
+        die('Indica el hostname o IPv4 exacto del certificado para mostrar la URL de administración')
+    try:
+        if ipaddress.ip_address(domain).version != 4:
+            die('El certificado debe identificar una IPv4 o un nombre DNS válido')
+    except ValueError:
+        if not re.fullmatch(r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?',domain):
+            die('Hostname DNS inválido')
     return domain
 
 
@@ -754,6 +775,13 @@ def restore_snapshot(path,value,gid=None,uid=None):
                  owner_gid if can_chown else None,read_only=read_only)
 
 
+def _is_ipv4(value):
+    try:
+        return ipaddress.ip_address(value).version == 4
+    except ValueError:
+        return False
+
+
 def main():
     if os.geteuid() and not ROOT_PREFIX:die('Ejecuta: sudo miura-panel-admin-setup')
     if CONF.is_symlink() or not CONF.is_file():die('Instala Miura Panel antes de activar administración')
@@ -781,7 +809,8 @@ def main():
     ROOT.chmod(0o750)
     print(f'\nMiura Panel — administración HTTPS en {bind}:{port}')
     print('HTTP seguirá siendo solo lectura; el acceso administrativo exige HTTPS y credenciales.')
-    print('El instalador no abrirá puertos del firewall. Con bind local solo se accede desde este equipo.')
+    print('El HTTPS administrativo exige credenciales y restringe los clientes a los CIDR permitidos.')
+    print('Miura no abre puertos del firewall; el acceso remoto depende también del firewall existente.')
     if not MARK.exists():
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as test_socket:
             try:test_socket.bind((bind,port))
@@ -827,6 +856,13 @@ def main():
             elif method=='3':domain=use_existing()
             else:die('Opción inválida')
         if not cert_same_key(CERT,KEY):die('No se pudo verificar el certificado final')
+        if not domain:
+            domain=bind if bind!='0.0.0.0' else '127.0.0.1'
+        check_option='-checkip' if _is_ipv4(domain) else '-checkhost'
+        checked=subprocess.run(['/usr/bin/openssl','x509','-noout',check_option,domain,'-in',str(CERT)],
+                               capture_output=True,text=True,timeout=15,check=False)
+        if checked.returncode:
+            die('El certificado no es válido para la dirección elegida: '+domain)
         auth['domain']=domain;auth['port']=port
         can_chown=(os.getuid()==0 and not ROOT_PREFIX)
         atomic_write(ADMIN,(json.dumps(auth,ensure_ascii=False,indent=2)+'\n').encode(),
@@ -842,11 +878,11 @@ def main():
             print('Credenciales y certificado preparados en la raíz aislada; no se ha iniciado ni habilitado systemd.')
             return
         activate_admin(bind,port)
-        complete_activation(gid)
+        complete_activation(auth,bind,gid)
         if not ROOT_PREFIX:
             run('/usr/bin/systemctl','restart','server-dashboard-web.service')
         host=domain or (bind if bind!='0.0.0.0' else 'IP-del-servidor')
-        print(f'CONFIGURACIÓN HTTPS ACTIVADA: https://{host}:{port}/')
+        print(f'CONFIGURACIÓN HTTPS ACTIVADA: https://{host}:{port}/configuracion')
         print('Inicia sesión con el correo y la contraseña configurados.')
         print('Huella SHA256 del certificado (compruébala antes de confiar en él):')
         run('openssl','x509','-noout','-fingerprint','-sha256','-in',str(CERT))
