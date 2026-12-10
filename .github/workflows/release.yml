@@ -221,6 +221,11 @@ jobs:
     env:
       GH_REPO: juanramonvf/miura-panel
     steps:
+      - name: Checkout the workflow implementation revision
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
       - name: Configure GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0 (Node24)
       - name: Build non-downgrading stable and immutable version manifests
