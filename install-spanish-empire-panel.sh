@@ -37,11 +37,12 @@ ROOT_PREFIX_DB_SNAPSHOT=''
 ROOT_PREFIX_DB_MUTATED=0
 CONF_CREATED=0
 CONF_MODIFIED=0
-DEFAULT_ALLOWED_NETWORKS='127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'
+DEFAULT_ALLOWED_NETWORKS='127.0.0.0/8'
 ALLOWED_NETWORKS_VALUE="$DEFAULT_ALLOWED_NETWORKS"
+SELECTED_ACCESS_ROWS=()
 ADMIN_BIND_IP_VALUE='127.0.0.1'
 INTERACTIVE=0
-[[ -r /dev/tty && -w /dev/tty ]] && INTERACTIVE=1
+[[ -t 0 && -r /dev/tty && -w /dev/tty ]] && INTERACTIVE=1
 OLD_WEB=''
 OLD_HOLDER=''
 snapshot_root_prefix_accounts() {
@@ -169,12 +170,12 @@ import pathlib, shutil, sys, tarfile
 allowed = {
     'version.json', 'index.html', 'admin.html', 'admin-login.html', 'admin-reset.html', 'sep-logo.png',
     'collect.py', 'live.py', 'admin-web.py', 'admin-setup.py', 'admin-fleet.py', 'fleet.py',
-    'fleet-docker.py', 'fleet-receiver.py', 'docker-action.py', 'docker-updates.py', 'update.py', 'miura-uninstall.py', 'admin-update-trigger.py',
+    'fleet-docker.py', 'fleet-receiver.py', 'docker-action.py', 'docker-updates.py', 'update.py', 'miura-uninstall.py', 'admin-update-trigger.py', 'network_access.py',
 }
 dest = pathlib.Path(sys.argv[2])
 with tarfile.open(sys.argv[1], 'r:gz') as bundle:
     members = bundle.getmembers()
-    if len(members) > 20:
+    if len(members) > len(allowed) + 1:
         raise SystemExit('Carga autocontenida rechazada: demasiados miembros')
     found = set()
     source_dirs = 0
@@ -1087,25 +1088,51 @@ fi
 if [[ -z "$ROOT_PREFIX" && $UPGRADE -eq 0 && "$MODE" == normal && $INTERACTIVE -eq 1 ]]; then
   ADMIN_BIND_IP_VALUE='0.0.0.0'
   printf '\nAcceso de red Miura Panel (no se modifica el firewall).\n' >&2
-  printf 'Se admiten loopback, LAN RFC1918 y VPN CGNAT/Tailscale; CIDR público se rechaza.\n' >&2
-  read -r -p "CIDR permitidos separados por comas [$DEFAULT_ALLOWED_NETWORKS]: " ALLOWED_NETWORKS_INPUT </dev/tty
-  ALLOWED_NETWORKS_VALUE="${ALLOWED_NETWORKS_INPUT:-$DEFAULT_ALLOWED_NETWORKS}"
-  if ! ALLOWED_NETWORKS_VALUE="$(/usr/bin/python3 - "$ALLOWED_NETWORKS_VALUE" <<'PYNET'
+  mapfile -t ACCESS_ROWS < <(/usr/bin/python3 - "$SCRIPT_DIR" <<'PYACCESS'
+import sys
+sys.path.insert(0,sys.argv[1])
+from network_access import discover_access_candidates
+for i,c in enumerate(discover_access_candidates(),1):
+ print(f"{i}\t{c.kind}\t{c.iface}\t{c.network}\t{c.address}\t{c.name}")
+PYACCESS
+)
+  SELECTED_ACCESS_ROWS=()
+  if ((${#ACCESS_ROWS[@]})); then
+    printf 'Elige redes/interfaz que podrán acceder; las demás quedarán fuera de la ACL.\n' >&2
+    for row in "${ACCESS_ROWS[@]}"; do IFS=$'\t' read -r n kind iface network address peer <<<"$row"; printf '  %s) %-10s %-16s %s\n' "$n" "$kind" "$iface" "$network${peer:+ · $peer}" >&2; done
+    read -r -p 'Números separados por comas; intro = solo loopback: ' ACCESS_SELECTION </dev/tty
+    IFS=',' read -r -a ACCESS_NUMBERS <<<"$ACCESS_SELECTION"
+    for number in "${ACCESS_NUMBERS[@]}"; do
+      number="${number//[[:space:]]/}"
+      [[ -z "$number" ]] && continue
+      [[ "$number" =~ ^[0-9]+$ ]] || fail 'Selección de red inválida'
+      ((number>=1 && number<=${#ACCESS_ROWS[@]})) || fail 'Selección de red fuera de rango'
+      row="${ACCESS_ROWS[number-1]}"
+      if [[ ! " ${SELECTED_ACCESS_ROWS[*]} " == *" $row "* ]]; then SELECTED_ACCESS_ROWS+=("$row"); fi
+    done
+    selected_cidrs=""
+    for row in "${SELECTED_ACCESS_ROWS[@]}"; do IFS=$'\t' read -r n kind iface network address peer <<<"$row"; selected_cidrs+="${selected_cidrs:+,}$network"; done
+    ALLOWED_NETWORKS_INPUT="$selected_cidrs"
+  else
+    printf 'No se detectaron redes LAN/VPN seguras (iproute2 o interfaces no disponibles).\n' >&2
+    read -r -p 'CIDR IPv4 explícitos a autorizar (vacío = solo loopback): ' ALLOWED_NETWORKS_INPUT </dev/tty
+  fi
+  if ! ALLOWED_NETWORKS_VALUE="$(/usr/bin/python3 - "$ALLOWED_NETWORKS_INPUT" <<'PYNET'
 import ipaddress,sys
-allowed=tuple(ipaddress.ip_network(v) for v in ('127.0.0.0/8','10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','100.64.0.0/10'))
+allowed=tuple(ipaddress.ip_network(v) for v in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','100.64.0.0/10'))
 parts=[p.strip() for p in sys.argv[1].split(',') if p.strip()]
-if not parts or len(parts)>64: raise SystemExit('Especifica entre 1 y 64 redes CIDR')
-parsed=[]
+if len(parts)>64: raise SystemExit('Especifica hasta 64 redes')
+parsed=[ipaddress.ip_network('127.0.0.0/8')]
 for part in parts:
  net=ipaddress.ip_network(part,strict=False)
  if net.version!=4 or not any(net.subnet_of(parent) for parent in allowed):
-  raise SystemExit('CIDR no permitido; usa solo loopback, RFC1918 o CGNAT/Tailscale')
+  raise SystemExit('CIDR no permitido; usa LAN/RFC1918, WireGuard/ZeroTier o peers Tailscale')
+ if net.overlaps(ipaddress.ip_network('100.64.0.0/10')) and net.prefixlen!=32:
+  raise SystemExit('Tailscale debe autorizar peers individuales /32; no uses el rango CGNAT completo')
  if net not in parsed: parsed.append(net)
 print(','.join(map(str,parsed)))
 PYNET
-)"; then
-    fail 'No se pudo validar la lista de redes autorizadas'
-  fi
+)"; then fail 'No se pudo validar la lista de redes autorizadas'; fi
 fi
 
 VERSION_FILE="$SCRIPT_DIR/version.json"
@@ -1127,7 +1154,7 @@ PY
 
 FILES=(index.html admin.html admin-login.html admin-reset.html sep-logo.png version.json)
 for file in "${FILES[@]}"; do [[ -f "$SCRIPT_DIR/$file" ]] || fail "Falta archivo del panel: $file"; done
-PY_FILES=(collect.py live.py admin-web.py admin-setup.py admin-update-trigger.py admin-fleet.py fleet.py fleet-docker.py fleet-receiver.py docker-action.py docker-updates.py update.py miura-uninstall.py)
+PY_FILES=(collect.py live.py admin-web.py admin-setup.py admin-update-trigger.py admin-fleet.py fleet.py fleet-docker.py fleet-receiver.py docker-action.py docker-updates.py update.py miura-uninstall.py network_access.py)
 for file in "${PY_FILES[@]}"; do [[ -f "$SCRIPT_DIR/$file" ]] || fail "Falta archivo de aplicación: $file"; done
 mkdir -p "$BACKUPS" "$WEB" "$BIN" "$STATE"
 ADMIN_STATE="$(root_path "$ADMIN_STATE_REL")"
@@ -1764,6 +1791,7 @@ fi
 if [[ -x "$BIN/miura-panel-uninstall" ]]; then
   MIURA_CREATED_USER="$CREATED_USER" MIURA_CREATED_ADMIN_GROUP="$CREATED_ADMIN_GROUP" \
   MIURA_CREATED_READ_GROUP="$CREATED_READ_GROUP" MIURA_CREATED_PREFS_GROUP="$CREATED_PREFS_GROUP" \
+  MIURA_CONF_CREATED="$CONF_CREATED" \
     "$BIN/miura-panel-uninstall" --record
 fi
 rm -rf "$OLD_HOLDER"
@@ -1805,14 +1833,37 @@ for line in open(sys.argv[1],encoding='utf-8'):
 print(port)
 PYPORT
 )"
-  printf 'Accesos HTTP de solo lectura:\n  http://127.0.0.1:%s/\n' "$HTTP_PORT"
-  if command -v ip >/dev/null 2>&1; then
-    if ! ip -o -4 addr show scope global 2>/dev/null | awk -v port="$HTTP_PORT" '{split($4,a,"/"); print "  http://" a[1] ":" port "/"}'; then
-      printf '  No se pudieron enumerar las interfaces; consulta la dirección LAN/VPN del servidor.\n'
-    fi
+  printf 'Accesos HTTP de solo lectura:\n  http://127.0.0.1:%s/ (loopback)\n' "$HTTP_PORT"
+  HTTPS_ADMIN_URL=''
+  if [[ -s "$WEB/admin-status.json" ]]; then
+    HTTPS_ADMIN_URL="$(/usr/bin/python3 - "$WEB/admin-status.json" <<'PYURL'
+import json,sys
+try:
+ value=json.load(open(sys.argv[1],encoding='utf-8')).get('url','')
+ print(value if isinstance(value,str) and value.startswith('https://') else '')
+except (OSError,ValueError,TypeError): print('')
+PYURL
+)"
   fi
-  if [[ -f "$(root_path etc/spanish-empire-panel/admin-enabled)" ]]; then
-    printf 'La administración HTTPS está habilitada y su enlace aparece en el panel HTTP.\n'
+  if [[ -n "$HTTPS_ADMIN_URL" ]]; then
+    printf '  HTTPS admin (loopback 127.0.0.1): %s\n' "$HTTPS_ADMIN_URL"
+  fi
+  for row in "${SELECTED_ACCESS_ROWS[@]:-}"; do
+    [[ -n "$row" ]] || continue
+    IFS=$'\t' read -r n kind iface network address peer <<<"$row"
+    [[ -n "$address" ]] || continue
+    printf '  HTTP %s (%s %s, ACL %s): http://%s:%s/\n' "$kind" "$iface" "$address" "$network" "$address" "$HTTP_PORT"
+    if [[ -n "$HTTPS_ADMIN_URL" ]]; then
+      printf '  HTTPS admin %s (%s %s): %s\n' "$kind" "$iface" "$address" "$HTTPS_ADMIN_URL"
+    fi
+  done
+  if [[ -n "$HTTPS_ADMIN_URL" ]]; then
+    printf 'Administración: abre %s; si no hay sesión, el login /login vuelve a /configuracion. Allí están gestión de cuenta, servidores y actualizaciones. HTTP es solo lectura.\n' "$HTTPS_ADMIN_URL"
+  else
+    printf 'HTTP es solo lectura. Para gestión administrativa activa después HTTPS con sudo miura-panel-admin-setup; la ruta real de acceso será /configuracion y el login redirige desde /login.\n'
+  fi
+  if ((${#SELECTED_ACCESS_ROWS[@]}==0)) && [[ "$ALLOWED_NETWORKS_VALUE" != '127.0.0.0/8' ]]; then
+    printf 'No se pudo asociar el CIDR manual a una interfaz local; consulta la IP de esa red antes de usarlo.\n'
   fi
 fi
 exit 0

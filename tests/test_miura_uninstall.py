@@ -118,6 +118,46 @@ class UninstallSafetyTests(unittest.TestCase):
             result = json.loads((root / "var/lib/server-dashboard/miura-owned.json").read_text())
             self.assertIn("/var/www/server-dashboard/assets/sep-logo.png", result["files"])
 
+    def test_purge_deletes_exact_unchanged_installer_created_config(self):
+        with tempfile.TemporaryDirectory(prefix="miura-purge-config-owned-") as temp:
+            root = Path(temp) / "root"
+            config = root / "etc/server-dashboard.conf"
+            config.parent.mkdir(parents=True)
+            config.write_text("# Miura Panel configuration. Updates preserve this file\nDASHBOARD_MODE=normal\n")
+            config.chmod(0o640)
+            with patch.object(MODULE, "ROOT", root):
+                entry = MODULE.config_entry_for("/etc/server-dashboard.conf")
+                MODULE.remove_owned_config("/etc/server-dashboard.conf", entry)
+            self.assertFalse(config.exists())
+
+    def test_purge_preserves_modified_or_ambiguous_config_and_unrelated_paths(self):
+        with tempfile.TemporaryDirectory(prefix="miura-purge-config-ambiguous-") as temp:
+            root = Path(temp) / "root"
+            config = root / "etc/server-dashboard.conf"
+            config.parent.mkdir(parents=True)
+            config.write_text("operator configuration\n")
+            config.chmod(0o640)
+            with patch.object(MODULE, "ROOT", root):
+                entry = MODULE.config_entry_for("/etc/server-dashboard.conf")
+                config.write_text("operator changed it\n")
+                with self.assertRaises(MODULE.UnsafeState):
+                    MODULE.remove_owned_config("/etc/server-dashboard.conf", entry)
+            self.assertEqual(config.read_text(), "operator changed it\n")
+            plan = MODULE.plan({"files": {}, "created_users": [], "created_groups": []}, purge=True)
+            self.assertEqual(plan["purge_config"], [])
+            self.assertFalse((root / "usr/lib/shared-package").exists())
+
+    def test_purge_config_rejects_symlink_and_wrong_owner_metadata(self):
+        with tempfile.TemporaryDirectory(prefix="miura-purge-config-link-") as temp:
+            root = Path(temp) / "root"
+            etc = root / "etc"; etc.mkdir(parents=True)
+            target = Path(temp) / "foreign"; target.write_text("foreign\n")
+            link = etc / "server-dashboard.conf"; link.symlink_to(target)
+            with patch.object(MODULE, "ROOT", root):
+                with self.assertRaises(MODULE.UnsafeState):
+                    MODULE.remove_owned_config("/etc/server-dashboard.conf", {"sha256":"0"*64,"uid":0,"gid":0,"mode":0o640})
+            self.assertEqual(target.read_text(), "foreign\n")
+
     def test_purge_removes_only_regular_mutable_data_and_rejects_symlinks(self):
         with tempfile.TemporaryDirectory(prefix="miura-purge-data-") as temp:
             root = Path(temp) / "root"

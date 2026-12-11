@@ -21,7 +21,7 @@ MARKER = b"__MIURA_PANEL_SOURCE_ARCHIVE_BELOW__\n"
 ALLOWED = {
     "version.json", "index.html", "admin.html", "admin-login.html", "admin-reset.html", "sep-logo.png",
     "collect.py", "live.py", "admin-web.py", "admin-setup.py", "admin-fleet.py", "fleet.py",
-    "fleet-docker.py", "fleet-receiver.py", "docker-action.py", "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py",
+    "fleet-docker.py", "fleet-receiver.py", "docker-action.py", "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py", "network_access.py",
 }
 
 
@@ -104,8 +104,8 @@ def test_demo_install(installer: pathlib.Path, version: str) -> None:
             fail("instalador no creó modo demo")
         if "DASHBOARD_HTTP_BIND_IP=0.0.0.0" not in text:
             fail("instalación nueva no habilita HTTP en LAN")
-        if "DASHBOARD_ALLOWED_NETWORKS=127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16" not in text:
-            fail("instalación nueva no limita HTTP a loopback y redes privadas")
+        if "DASHBOARD_ALLOWED_NETWORKS=127.0.0.0/8" not in text:
+            fail("instalación nueva debe fallar cerrada hasta seleccionar una red autorizada")
         if "DASHBOARD_ADMIN_BIND_IP=127.0.0.1" not in text:
             fail("instalación nueva no conserva HTTPS administrativo local por defecto")
         config.write_text(text + "DASHBOARD_TITLE=Release smoke test\n", encoding="utf-8")

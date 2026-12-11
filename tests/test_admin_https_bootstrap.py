@@ -68,6 +68,13 @@ class AdminHttpsBootstrapTests(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
+    def test_password_mismatch_reprompts_until_matching_passwords(self):
+        with tempfile.TemporaryDirectory() as temp:
+            module = self.load_setup(pathlib.Path(temp))
+            with patch.object(module.getpass, "getpass", side_effect=["first-long-password", "different-password", "matching-long-password", "matching-long-password"]), patch.object(module, "print") as output:
+                self.assertEqual(module.prompt_new_password(), "matching-long-password")
+            self.assertTrue(any("no coinciden" in str(call.args[0]).lower() for call in output.call_args_list))
+
     def set_free_port_pair(self, prefix: pathlib.Path) -> int:
         for _ in range(30):
             with socket.socket() as first, socket.socket() as second:
