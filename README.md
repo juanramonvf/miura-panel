@@ -2,7 +2,9 @@
 
 Miura Panel presenta información del sistema mediante HTTP de solo lectura y permite configurar el acceso administrativo mediante HTTPS autenticado.
 
-## v1.0.47 candidate
+## v1.0.48 candidate
+
+La cabecera mantiene visible el estado de versión aunque falle la comprobación del feed. Solo anuncia una actualización cuando el SemVer publicado es mayor que el instalado. La actualización y comprobación manual requieren HTTPS con sesión administradora; el panel observa progreso/reconexión y evita recargas completas.
 
 En una instalación nueva normal, el instalador ofrece el asistente de primer arranque: selecciona explícitamente las redes/interfases LAN, WireGuard (`wg*`), ZeroTier (`zt*`) y peers Tailscale descubiertos localmente; no toca el firewall. Docker, interfaces virtuales y loopback no se ofrecen. Cada peer Tailscale se autoriza individualmente (/32), nunca todo el rango CGNAT. Si no puede enumerar interfaces, ofrece introducir CIDR privados explícitos; el valor inicial queda solo en loopback.
 
@@ -11,8 +13,8 @@ Si habilitas HTTPS, el mismo asistente crea la cuenta administradora, configura 
 Verifica y ejecuta el instalador autocontenido:
 
 ```sh
-(cd dist && sha256sum -c install-spanish-empire-panel-v1.0.47.sh.sha256)
-sudo ./dist/install-spanish-empire-panel-v1.0.47.sh --normal
+(cd artifacts/v1.0.48 && sha256sum -c install-spanish-empire-panel-v1.0.48.sh.sha256)
+sudo ./artifacts/v1.0.48/install-spanish-empire-panel-v1.0.48.sh --normal
 ```
 
 La administración puede omitirse y configurarse más adelante desde consola con `sudo miura-panel-admin-setup`. Sin una terminal interactiva, el instalador no solicita credenciales ni activa HTTPS; la vista HTTP mantiene el modo de solo lectura.

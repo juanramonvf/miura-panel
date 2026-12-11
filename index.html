@@ -743,7 +743,7 @@
   <div class="sep-brand-center">
     <img class="sep-brand-logo" src="/assets/sep-logo.png" alt="Miura Panel" width="42" height="42">
     <div class="sep-brand-stack">
-      <div class="miura-brand-title"><span class="sep-brand">Miura Panel</span><span class="sep-ver">v1.0.47</span></div>
+      <div class="miura-brand-title"><span class="sep-brand">Miura Panel</span><span class="sep-ver">v1.0.48</span></div>
       <div class="sep-brand-help"><a href="https://sep.mundopeke.es/ayuda.html" target="_blank" rel="noopener noreferrer" title="Manual completo de Miura Panel">? Ayuda</a><a href="https://sep.mundopeke.es/novedades.html" target="_blank" rel="noopener noreferrer" title="Historial de cambios">↻ Novedades</a></div>
     </div>
   </div>
@@ -1422,8 +1422,8 @@ function setSepUpdateProgress(stage,label,state){
   if(l&&label)l.textContent=label;
   if(st&&state)st.textContent=state;
 }
-function beginSepUpdateProgress(latest,btn){
-  window.__miuraUpdateUI={running:true,target:String(latest||''),button:btn};
+function beginSepUpdateProgress(latest,btn,installedVersion){
+  window.__miuraUpdateUI={running:true,target:String(latest||''),current:String(installedVersion||''),button:btn,startedAt:Date.now()};
   btn.hidden=true;btn.disabled=true;
   setSepUpdateProgress('',`Actualizando a v${latest}`,'Preparando…');
 }
@@ -1434,7 +1434,8 @@ function failSepUpdateProgress(message,btn,original){
   showSepUpdateNotice(message);
 }
 window.setSepUpdateProgress=setSepUpdateProgress;
-async function launchPanelUpdateFromHeader(latest,btn){
+async function launchPanelUpdateFromHeader(latest,btn,installedVersion){
+  if(window.__miuraUpdateUI?.running)return;
   if(location.protocol!=='https:'){
     showSepUpdateNotice('Para actualizar desde la web, abre este servidor por HTTPS e inicia sesión como administrador.');
     return;
@@ -1443,9 +1444,9 @@ async function launchPanelUpdateFromHeader(latest,btn){
     location.assign('/login');
     return;
   }
-  if(!confirm('¿Actualizar Miura Panel a v'+latest+'? La web puede desconectarse unos segundos y se recargará sola al terminar.'))return;
+  if(!confirm('¿Actualizar Miura Panel a v'+latest+'? La web puede desconectarse unos segundos y confirmará la nueva versión sin recargar la página.'))return;
   const original=btn.textContent;
-  beginSepUpdateProgress(latest,btn);
+  beginSepUpdateProgress(latest,btn,installedVersion);
   showSepUpdateNotice('Actualización iniciándose. Puedes dejar esta pestaña abierta: se reconectará automáticamente al terminar.',true);
   try{
     const csrf=await sepCsrf();
@@ -1457,7 +1458,7 @@ async function launchPanelUpdateFromHeader(latest,btn){
     if(r.status===401){location.assign('/login');return}
     if(!r.ok)throw Error(data.error||('HTTP '+r.status));
     setSepUpdateProgress('',`Actualizando a v${latest}`,'Instalando…');
-    showSepUpdateNotice('Actualización en curso. El trabajo continúa en el servidor aunque cierres esta pestaña; si la dejas abierta, se recargará sola.',true);
+    showSepUpdateNotice('Actualización en curso. El trabajo continúa en el servidor; esta página confirmará la nueva versión al reconectar.',true);
   }catch(e){
     failSepUpdateProgress('No se pudo iniciar la actualización: '+(e.message||e),btn,original);
   }
@@ -1472,12 +1473,33 @@ async function detectSepUpdateFailure(){
     const data=await r.json(),local=data?.local||{};
     const active=String(local.ActiveState||'');
     const result=String(local.Result||'');
-    if(active==='failed'||(active==='inactive'&&result&&result!=='success')){
+    if(active==='activating'||active==='reloading'){
+      setSepUpdateProgress('',`Actualizando a v${ui.target}`,`Instalador: ${active}`);
+      return false;
+    }
+    let actual='desconocida';
+    try{
+      const versionResponse=await fetch('/version.json?_='+Date.now(),{cache:'no-store',signal:AbortSignal.timeout(4500)});
+      if(versionResponse.ok)actual=String((await versionResponse.json()).version||actual);
+    }catch(_e){}
+    if(/^[0-9]+\.[0-9]+\.[0-9]+$/.test(actual)&&actual===ui.target){
+      setSepUpdateProgress('restarting',`Actualizando a v${ui.target}`,'Reinicio completado; confirmando…');
+      return false;
+    }
+    if(active!=='failed'&&(!result||result==='success')&&actual===ui.current&&Date.now()-Number(ui.startedAt||0)<20000){
+      setSepUpdateProgress('restarting',`Actualizando a v${ui.target}`,'Esperando inicio del instalador…');
+      return false;
+    }
+    if(active==='failed'||(active==='inactive'&&(result&&result!=='success'||actual!=='desconocida'))){
       ui.running=false;
-      setSepUpdateProgress('error',`Actualización a v${ui.target}`,'Fallida ✕');
-      showSepUpdateNotice('La actualización ha fallado y se ha detenido de forma segura. Puedes volver a intentarlo cuando se corrija la causa.',true);
+      const cause=`${result&&result!=='success'?result:(active==='failed'?'unidad en estado failed':'servicio detenido')}${local.ExecMainStatus?` (código ${local.ExecMainStatus})`:''}`;
+      const rollback=actual===ui.current&&ui.current
+        ?`Rollback verificado: la versión anterior v${actual} sigue instalada.`
+        :`Rollback no confirmado: la versión servida es v${actual}; se esperaba v${ui.current||'desconocida'}.`;
+      setSepUpdateProgress('error',`Actualización a v${ui.target}`,'Fallida · '+cause);
+      showSepUpdateNotice(`La actualización ha fallado: ${cause}. ${rollback}`,true);
       const btn=ui.button;
-      if(btn){setTimeout(()=>{document.getElementById('sepUpdateProgress').hidden=true;btn.hidden=false;btn.disabled=false;checkPanelVersion();},2500);}
+      if(btn){btn.hidden=false;btn.disabled=false;checkPanelVersion();}
       return true;
     }
   }catch(_e){}
@@ -1503,40 +1525,53 @@ async function checkPanelUpdateNow(){
   finally{b.disabled=false;b.textContent=old;}
 }
 async function checkPanelVersion(){
-  try{
-    const r=await fetch('panel-update.json?'+Date.now(),{cache:'no-store'});
-    if(!r.ok)return;
-    const data=await r.json();
-    const installedResponse=await fetch('/version.json?_='+Date.now(),{cache:'no-store'});
-    if(!installedResponse.ok)throw new Error('No se pudo verificar la versión instalada');
-    const installedData=await installedResponse.json();
-    const parseSemver=v=>{
-      if(typeof v!=='string'||! /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(v))return null;
-      return v.split('.').map(Number);
-    };
-    const installedVersion=installedData.version;
-    const installedParts=parseSemver(installedVersion);
-    const offeredParts=parseSemver(data.latest);
-    const genuinelyNewer=!!installedParts&&!!offeredParts&&offeredParts.some((part,i)=>part>installedParts[i]&&offeredParts.slice(0,i).every((n,j)=>n===installedParts[j]));
-    const btn=document.getElementById('sepCopyUpdate');
-    const checkBtn=document.getElementById('sepCheckUpdateNow');
-    if(!btn)return;
-    if(data.checked_at){const d=new Date(Number(data.checked_at)*1000);btn.title='Última comprobación: '+d.toLocaleString('es-ES');}
-    if(checkBtn)checkBtn.hidden=!(location.protocol==='https:'&&sepAuthenticated);
-    if(window.__miuraUpdateUI?.running)return;
-    if(data.status==='ok' && data.update_available===true && genuinelyNewer){
-      btn.classList.remove('current');
-      btn.textContent='Nueva versión v'+data.latest+' · Actualizar';
-      btn.hidden=false;btn.disabled=false;
-      btn.onclick=()=>launchPanelUpdateFromHeader(data.latest,btn);
-    }else if(data.status==='ok'){
-      btn.classList.add('current');
-      btn.textContent='✓ Miura Panel al día · v'+installedVersion;
-      btn.hidden=false;btn.disabled=true;btn.onclick=null;
-    }else{
-      btn.hidden=true;btn.disabled=false;btn.classList.remove('current');btn.onclick=null;
+  const btn=document.getElementById('sepCopyUpdate');
+  const checkBtn=document.getElementById('sepCheckUpdateNow');
+  if(!btn)return;
+  if(checkBtn)checkBtn.hidden=!(location.protocol==='https:'&&sepAuthenticated);
+  if(window.__miuraUpdateUI?.running)return;
+  const render=(text,{offer=false,unknown=false,title=''}={})=>{
+    if(btn.textContent!==text)btn.textContent=text;
+    if(btn.hidden)btn.hidden=false;
+    if(btn.disabled!==!offer)btn.disabled=!offer;
+    const current=!offer&&!unknown;
+    if(btn.classList.contains('current')!==current){
+      if(current)btn.classList.add('current');else btn.classList.remove('current');
     }
-  }catch(e){/* Sin conectividad: conservar último estado conocido */}
+    if(btn.classList.contains('unknown')!==unknown){
+      if(unknown)btn.classList.add('unknown');else btn.classList.remove('unknown');
+    }
+    btn.title=title;
+    btn.onclick=offer?()=>launchPanelUpdateFromHeader(data.latest,btn,installedVersion):null;
+  };
+  let installedVersion='';
+  let data=null;
+  let feedError='';
+  try{
+    const installedResponse=await fetch('/version.json?_='+Date.now(),{cache:'no-store',signal:AbortSignal.timeout(4500)});
+    if(!installedResponse.ok)throw Error('versión instalada: HTTP '+installedResponse.status);
+    installedVersion=String((await installedResponse.json()).version||'');
+    const feed=await fetch('panel-update.json?_='+Date.now(),{cache:'no-store',signal:AbortSignal.timeout(4500)});
+    if(!feed.ok)throw Error('feed: HTTP '+feed.status);
+    data=await feed.json();
+  }catch(e){feedError=String(e?.message||e);}
+  const validSemver=v=>typeof v==='string'&&/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(v);
+  if(!validSemver(installedVersion)){
+    render('Versión instalada no disponible',{unknown:true,title:feedError||'No se pudo verificar la versión instalada'});
+    return;
+  }
+  const installedParts=installedVersion.split('.').map(Number);
+  const offeredParts=validSemver(data?.latest)?data.latest.split('.').map(Number):null;
+  const newer=!!offeredParts&&offeredParts.some((part,i)=>part>installedParts[i]&&offeredParts.slice(0,i).every((n,j)=>n===installedParts[j]));
+  if(feedError||data?.status!=='ok'||!offeredParts){
+    render('No se pudo comprobar',{unknown:true,title:feedError||String(data?.error||data?.status||'Estado de feed desconocido')});
+  }else if(newer){
+    const checked=data.checked_at?new Date(Number(data.checked_at)*1000).toLocaleString('es-ES'):'';
+    render('Nueva versión disponible · Actualizar',{offer:true,title:`Miura Panel v${data.latest}${checked?' · comprobación '+checked:''}`});
+  }else{
+    const checked=data.checked_at?new Date(Number(data.checked_at)*1000).toLocaleString('es-ES'):'';
+    render('Miura Panel al día',{title:`Versión instalada: v${installedVersion}${checked?' · comprobación '+checked:''}`});
+  }
 }
 // Cada IP:puerto es un origen distinto. El fragmento #sep-servers= transporta
 // solamente los favoritos al navegar, sin backend, cookies ni acceso remoto.
@@ -1869,10 +1904,10 @@ $('#updateAllBtn').addEventListener('click',()=>startDockerUpdate('update_all'))
 /* Detecta el reinicio de Miura Panel después de una actualización sin F5.
    Nunca solicita otra instalación ni interrumpe trabajos del servidor. */
 (()=>{
-  const installedAtLoad='1.0.47';
-  let checking=false, refreshing=false;
+  const installedAtLoad='1.0.48';
+  let checking=false;
   async function checkReload(){
-    if(checking||refreshing)return;
+    if(checking)return;
     checking=true;
     try{
       const r=await fetch('/version.json?_='+Date.now(),{cache:'no-store',signal:AbortSignal.timeout(4500)});
@@ -1882,16 +1917,20 @@ $('#updateAllBtn').addEventListener('click',()=>startDockerUpdate('update_all'))
       if(ui?.running){
         if(await detectSepUpdateFailure())return;
         if(/^\d+\.\d+\.\d+$/.test(version)&&ui.target&&version===ui.target){
-          refreshing=true;ui.running=false;
+          ui.running=false;
           window.setSepUpdateProgress?.('done',`Miura Panel v${version}`,'Completado ✓');
-          try{sessionStorage.setItem('miura-update-success',version)}catch(_e){}
-          setTimeout(()=>location.reload(),900);
+          const versionLabel=document.querySelector('.sep-ver');
+          if(versionLabel)versionLabel.textContent='v'+version;
+          window.__miuraUpdateUI=null;
+          checkPanelVersion();
+          window.showSepUpdateNotice?.(`✓ Actualización completada correctamente · v${version}`,true);
           return;
         }
-        window.setSepUpdateProgress?.('',`Actualizando a v${ui.target}`,'Instalando…');
+        window.setSepUpdateProgress?.('restarting',`Actualizando a v${ui.target}`,'Esperando reconexión del servicio…');
       }else if(/^\d+\.\d+\.\d+$/.test(version)&&version!==installedAtLoad){
-        refreshing=true;
-        location.reload();
+        const versionLabel=document.querySelector('.sep-ver');
+        if(versionLabel)versionLabel.textContent='v'+version;
+        checkPanelVersion();
       }
     }catch(_e){
       const ui=window.__miuraUpdateUI;
@@ -1900,12 +1939,6 @@ $('#updateAllBtn').addEventListener('click',()=>startDockerUpdate('update_all'))
     finally{checking=false}
   }
   setInterval(checkReload,4000);
-  try{
-    if(sessionStorage.getItem('miura-update-success')===installedAtLoad){
-      sessionStorage.removeItem('miura-update-success');
-      setTimeout(()=>window.showSepUpdateNotice?.(`✓ Actualización completada correctamente · v${installedAtLoad}`),350);
-    }
-  }catch(_e){}
 })();
 </script>
 <script>
@@ -2195,6 +2228,9 @@ fetch('/api/mode',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(v=>{
 .sep-update-copy:hover,.sep-update-copy:focus-visible{background:rgba(63,185,80,.23)}
 .sep-update-copy.current,.sep-update-copy.current:hover,.sep-update-copy.current:focus-visible{
   cursor:default;color:#9ad7aa;border-color:rgba(63,185,80,.34);background:rgba(63,185,80,.07);opacity:.88
+}
+.sep-update-copy.unknown,.sep-update-copy.unknown:hover,.sep-update-copy.unknown:focus-visible{
+  cursor:default;color:#e3b341;border-color:rgba(210,153,34,.45);background:rgba(210,153,34,.1)
 }
 .sep-update-copy[hidden],.sep-update-feedback[hidden],.sep-update-progress[hidden]{display:none!important}
 .sep-update-progress{
