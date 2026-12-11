@@ -252,7 +252,8 @@ def role():
 
 def status_of_unit(unit):
     try:
-        p=subprocess.run(['/usr/bin/systemctl','show',unit,'--property=ActiveState,Result'],
+        p=subprocess.run(['/usr/bin/systemctl','show',unit,
+                          '--property=ActiveState,SubState,Result,ExecMainCode,ExecMainStatus'],
                           capture_output=True,text=True,timeout=6)
         return dict(x.split('=',1) for x in p.stdout.splitlines() if '=' in x)
     except (OSError,subprocess.TimeoutExpired):return {}

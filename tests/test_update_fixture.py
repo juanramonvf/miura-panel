@@ -62,6 +62,19 @@ class UpdateFixtureTests(unittest.TestCase):
         self.assertIn("'update-local':'server-dashboard-admin-local-update.service'", body)
         self.assertIn("if action=='update-local':trigger_local_update()", body)
 
+    def test_header_failure_diagnostics_use_only_existing_authenticated_state_route(self):
+        source = (ROOT / "admin-web.py").read_text(encoding="utf-8")
+        status = source[source.index("def status_of_unit(unit):"):source.index("def sudo_exact(")]
+        self.assertIn("ExecMainStatus", status)
+        self.assertIn("SubState", status)
+        get_handler = source[source.index("def do_GET(self):"):source.index("def do_POST(self):")]
+        guest_gate = get_handler.index("if not s:")
+        state_route = get_handler.index("if path=='/api/admin/state':")
+        public_allowlist = get_handler[guest_gate:state_route]
+        self.assertNotIn("/api/admin/state", public_allowlist,
+                         "el detalle de servicio solo se sirve a sesión HTTPS autenticada")
+        self.assertIn("X-SEP-CSRF", source[source.index("def _same_origin"):source.index("def do_GET(self):")])
+
     def test_root_trigger_accepts_only_dedicated_admin_peer_and_fixed_request(self):
         helper = (ROOT / "admin-update-trigger.py").read_text(encoding="utf-8")
         self.assertIn("SO_PEERCRED", helper)
