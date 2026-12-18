@@ -21,7 +21,7 @@ MARKER = b"__MIURA_PANEL_SOURCE_ARCHIVE_BELOW__\n"
 ALLOWED = {
     "version.json", "index.html", "admin.html", "admin-login.html", "admin-reset.html", "sep-logo.png",
     "collect.py", "live.py", "admin-web.py", "admin-setup.py", "admin-fleet.py", "fleet.py",
-    "fleet-docker.py", "fleet-receiver.py", "docker-action.py", "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py", "network_access.py",
+    "fleet-docker.py", "fleet-receiver.py", "docker-action.py", "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py", "network_access.py", "upgrade_state.py",
 }
 
 

@@ -70,7 +70,8 @@ jobs:
             "RELEASE_NOTES_${RELEASE_TAG}.md" \
             index.html admin.html admin-login.html admin-reset.html sep-logo.png \
             collect.py live.py admin-web.py admin-setup.py admin-fleet.py fleet.py \
-            fleet-docker.py fleet-receiver.py docker-action.py docker-updates.py update.py || {
+            fleet-docker.py fleet-receiver.py docker-action.py docker-updates.py update.py \
+            install-spanish-empire-panel.sh upgrade_state.py || {
               echo 'Release source differs from the immutable tag; refusing recovery package' >&2
               exit 1
             }
@@ -115,7 +116,7 @@ jobs:
       - name: Download tested package
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (Node24)
         with:
-          name: miura-release-package
+          name: miura-release-package-x86_64
           path: release-assets
 
       - name: Verify uploaded package hashes
