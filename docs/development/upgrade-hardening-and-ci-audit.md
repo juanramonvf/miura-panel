@@ -31,3 +31,24 @@ No production files, services, network policy, release tag, release manifest, or
 - Real x86_64 system integration passed on a running systemd host: actual demo HTTP entry point under a transient systemd unit, certificate-validated HTTPS, and OpenSSH public-key authentication with `StrictHostKeyChecking=yes` and an exact ephemeral host-key pin. All listeners were loopback-only and transient units/keys were cleaned up.
 - Static checks passed: Python compilation, shell syntax, workflow YAML parsing, and `git diff --check`.
 - The native GitHub Actions x86_64/ARM64 matrix is configured but has not run yet; it requires the reviewed development branch to be pushed. This candidate remains unpublished and undeployed.
+
+## Follow-up verification and blockers (2026-12-18)
+
+### Rollback hardening fix found by skipped tests
+
+The 11 permission/identity tests are intentionally skipped by an unprivileged unittest run: eight web-permission cases need root plus the service groups and setpriv, one admin-status case needs two effective identities, one updater-link case needs chown, and one admin-identity case needs a live systemd manager and the local sep-admin account. These checks cover security boundaries and rollback reliability and must not be counted as optional coverage.
+
+Running the root-required checks against the generated package exposed a real rollback ordering defect. The rollback path hardened the restored service units before upgrade_state.restore put the legacy unit files back, which silently discarded SupplementaryGroups, ProtectSystem, ProtectHome, ReadWritePaths, and collector restrictions. The installer now reapplies only the required web/collector restrictions after snapshot restoration, using regular-file/single-link checks, an inode recheck, and atomic replacement. No unit outside Miura is changed. Historical root-prefix fixtures now set the old root:www-data config ownership that the published installers use on a real host; the admin-status test distinguishes pre-activation and post-activation status documents.
+
+Verification on the exact locally generated package (still labeled v1.0.48 because source version.json remains 1.0.48):
+
+- Installer SHA-256: f8ced1cdd20d613087ce2de48a51850c114daa3003385910c8ac3e8c83b28804.
+- Unprivileged regression run: 171 passed, 11 skipped for the prerequisites above.
+- Privileged follow-up: all 10 root-only permission/owner regressions passed; the remaining real sep-admin identity/systemd sandbox test passed using the already-present account without altering it.
+- Real x86_64 system integration passed: Miura HTTP under transient systemd, certificate-validated TLS and OpenSSH with StrictHostKeyChecking=yes and an exact ephemeral host-key pin. Listener scope and credentials were temporary/loopback-only and cleaned up.
+- YAML, shell syntax and Python compilation checks passed.
+- The native ARM64 image is available, but this host has no QEMU/binfmt support (exec format error running ARM64). A private static ARM64 Ubuntu 24.04 rootfs plus selected-path Madrid snapshot was prepared outside the repository; it was not booted or executed. It is an isolated reproduction of captured deployed state, not an original v1.0.34 installer or a full image of the Madrid host. Admin authentication/cert/key state was absent from the source snapshot. Provenance and limits are recorded beside that private fixture; no private snapshot data is in the product checkout.
+
+### Version label
+
+The final temporary regression package was explicitly generated with package_release.py 1.0.48, matching the unchanged source version.json; it was written under /tmp, not dist/ or artifacts/. It is a test package, not a v1.0.49 release candidate. An earlier unpublished v1.0.49 candidate belonged to a different commit/worktree; no published v1.0.49 tag/release was found in the prior checks. No version number was changed or reused, and no stable manifest/tag/release was touched.

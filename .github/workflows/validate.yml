@@ -92,6 +92,29 @@ jobs:
           export MIURA_MANIFEST_PATH="$RUNNER_TEMP/miura-release-package/miura-panel-update-manifest.json"
           python scripts/ci/run_unittest.py --run --start-directory tests --report-file "$RUNNER_TEMP/generated-package-test-failures.txt"
 
+      - name: Run privileged permission and admin identity regressions in isolation
+        env:
+          MIURA_RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -Eeuo pipefail
+          VERSION="${MIURA_RELEASE_VERSION#v}"
+          if [[ -z "$VERSION" ]]; then VERSION="$(python -c 'import json; print(json.load(open("version.json"))["version"])')"; fi
+          test -z "$(getent passwd sep-admin || true)" || { echo 'Refusing to reuse a pre-existing sep-admin account on the runner' >&2; exit 1; }
+          sudo useradd --system --no-create-home --user-group --home-dir /nonexistent --shell /usr/sbin/nologin sep-admin
+          cleanup_test_account() {
+            sudo userdel sep-admin 2>/dev/null || true
+            sudo groupdel sep-admin 2>/dev/null || true
+          }
+          trap cleanup_test_account EXIT
+          sudo env \\
+            MIURA_INSTALLER_PATH="$RUNNER_TEMP/miura-release-package/install-spanish-empire-panel-v${VERSION}.sh" \\
+            MIURA_MANIFEST_PATH="$RUNNER_TEMP/miura-release-package/miura-panel-update-manifest.json" \\
+            python3 -m unittest -v \\
+              tests.test_web_service_permissions \\
+              tests.test_admin_https_bootstrap.AdminHttpsBootstrapTests.test_admin_identity_can_read_runtime_files_and_only_write_allowlisted_paths \\
+              tests.test_admin_https_bootstrap.AdminHttpsBootstrapTests.test_admin_status_permissions_on_upgrade_creation_and_restore \\
+              tests.test_legacy_symlink_upgrade.LegacyAdminSetupSymlinkUpgradeTests.test_foreign_owned_referent_is_rejected
+
       - name: Exercise real Miura systemd, TLS, and strict-host-key SSH in isolation
         env:
           MIURA_RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}

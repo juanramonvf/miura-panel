@@ -358,6 +358,12 @@ class WebServicePermissionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="miura-admin-unit-dropin-") as temp:
             prefix = pathlib.Path(temp) / "root"
             self.run_installer(OLD_INSTALLER, prefix, "--demo")
+            conf = prefix / CONF_REL
+            # The published installer assigns this file to root:www-data on
+            # a real install. Root-prefix mode intentionally does not chown
+            # host-owned fixtures, so model that historical state explicitly.
+            os.chown(conf, 0, grp.getgrnam("www-data").gr_gid)
+            conf.chmod(0o640)
             admin_unit = prefix / ADMIN_UNIT_REL
             admin_unit.parent.mkdir(parents=True, exist_ok=True)
             original = (
@@ -441,6 +447,9 @@ class WebServicePermissionTests(unittest.TestCase):
                 "DASHBOARD_TITLE=Persist this title\n",
                 encoding="utf-8",
             )
+            # Match the published install's normal-host config ownership.
+            os.chown(conf, 0, grp.getgrnam("www-data").gr_gid)
+            conf.chmod(0o640)
             live = prefix / LIVE_REL
             live.chmod(0o750)  # reproduce the v1.0.36 root:root regression
             prefs = prefix / PREF_REL
@@ -456,7 +465,6 @@ class WebServicePermissionTests(unittest.TestCase):
             )
             old_ui.chmod(0o660)
             os.chown(old_ui, 0, server_gid)
-
             self.run_installer(INSTALLER, prefix, "--upgrade")
             self.assert_service_contract(prefix)
             if named_prefs_gid() is None:
@@ -487,6 +495,7 @@ class WebServicePermissionTests(unittest.TestCase):
             self.run_installer(INSTALLER, prefix, "--rollback")
             self.assert_service_contract(prefix)
             self.assertEqual(json.loads((prefix / WEB_REL / "version.json").read_text())["version"], old_version)
+            self.assertEqual(json.loads(old_ui.read_text())["servers"][0]["label"], "Stored before upgrade")
             os.chown(temp, pwd.getpwnam("nobody").pw_uid, read_group_gid())
             os.chmod(temp, 0o700)
             os.chown(prefix, 0, read_group_gid())

@@ -1062,6 +1062,62 @@ PY
     python3 "$SCRIPT_DIR/upgrade_state.py" restore --root / --backup "$ROLLBACK" --archive "$ARCHIVE" ||
       fail 'No se pudieron restaurar los datos persistentes desde el snapshot validado'
   fi
+  # The snapshot restore above restores legacy unit files and config metadata.
+  # Reapply only the required runtime hardening afterwards; doing it before
+  # restore would silently undo these protections on rollback.
+  python3 - "${ROOT_PREFIX:-/}" "${READ_GID:--1}" <<'PY'
+import os, pathlib, stat, sys, tempfile
+root=pathlib.Path(sys.argv[1]).resolve(strict=True)
+read_gid=int(sys.argv[2])
+def regular(path, label):
+    info=path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise SystemExit(f'Rollback hardening rechaza {label}: no es archivo regular exclusivo')
+    return info
+def atomic_update(path, content, info):
+    fd,tmp=tempfile.mkstemp(prefix='.'+path.name+'.rollback-hardening-',dir=path.parent)
+    try:
+        os.fchown(fd,info.st_uid,info.st_gid)
+        os.fchmod(fd,stat.S_IMODE(info.st_mode))
+        data=content.encode('utf-8'); offset=0
+        while offset<len(data): offset+=os.write(fd,data[offset:])
+        os.fsync(fd); os.close(fd); fd=-1
+        current=path.lstat()
+        if (current.st_dev,current.st_ino)!=(info.st_dev,info.st_ino):
+            raise SystemExit(f'Rollback hardening rechaza cambio concurrente: {path.name}')
+        os.replace(tmp,path)
+        dfd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+        try: os.fsync(dfd)
+        finally: os.close(dfd)
+    finally:
+        if fd>=0: os.close(fd)
+        try: os.unlink(tmp)
+        except FileNotFoundError: pass
+conf=root/'etc/server-dashboard.conf'
+if conf.exists() or conf.is_symlink():
+    regular(conf,'server-dashboard.conf')
+    if os.geteuid()==0 and read_gid>=0: os.chown(conf,0,read_gid)
+    conf.chmod(0o640)
+required_units={
+ 'etc/systemd/system/server-dashboard-web.service':{
+  'SupplementaryGroups':'server-dashboard-prefs server-dashboard-read',
+  'ProtectSystem':'strict','ProtectHome':'true',
+  'ReadWritePaths':'/var/lib/server-dashboard/preferences'},
+ 'etc/systemd/system/server-dashboard-collector.service':{
+  'NoNewPrivileges':'true','PrivateTmp':'true','ProtectSystem':'strict',
+  'ProtectHome':'true','ReadWritePaths':'/var/lib/server-dashboard /var/www/server-dashboard'},
+}
+for rel,required in required_units.items():
+    path=root.joinpath(*pathlib.PurePosixPath(rel).parts)
+    if not path.exists() and not path.is_symlink(): continue
+    info=regular(path,rel)
+    lines=path.read_text(encoding='utf-8').splitlines()
+    lines=[line for line in lines if line.split('=',1)[0] not in required]
+    try: service_index=lines.index('[Service]')
+    except ValueError: continue
+    lines[service_index+1:service_index+1]=[f'{key}={value}' for key,value in required.items()]
+    atomic_update(path,'\n'.join(lines)+'\n',info)
+PY
   if [[ -n "$ROOT_PREFIX" && -f "$ROLLBACK/restore-server-dashboard-group-membership" ]]; then
     python3 - "$ROOT_PREFIX" "$ADMIN_USER" <<'PY'
 import os,pathlib,stat,sys,tempfile
