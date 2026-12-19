@@ -119,9 +119,18 @@ jobs:
         env:
           MIURA_RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
+          set -Eeuo pipefail
           VERSION="${MIURA_RELEASE_VERSION#v}"
           if [[ -z "$VERSION" ]]; then VERSION="$(python -c 'import json; print(json.load(open("version.json"))["version"])')"; fi
-          sudo env MIURA_INSTALLER_PATH="$RUNNER_TEMP/miura-release-package/install-spanish-empire-panel-v${VERSION}.sh" python3 tests/integration/systemd_tls_ssh.py
+          test -z "$(getent passwd miura-ssh-test || true)" || { echo 'Refusing to reuse a pre-existing miura-ssh-test account on the runner' >&2; exit 1; }
+          sudo useradd --create-home --user-group --shell /bin/bash miura-ssh-test
+          cleanup_ssh_test_account() {
+            sudo userdel --remove miura-ssh-test 2>/dev/null || true
+            sudo groupdel miura-ssh-test 2>/dev/null || true
+          }
+          trap cleanup_ssh_test_account EXIT
+          sudo passwd --delete miura-ssh-test
+          sudo env SUDO_USER=miura-ssh-test MIURA_SSH_TEST_USER=miura-ssh-test MIURA_INSTALLER_PATH="$RUNNER_TEMP/miura-release-package/install-spanish-empire-panel-v${VERSION}.sh" python3 tests/integration/systemd_tls_ssh.py
 
       - name: Upload validated release package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

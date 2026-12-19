@@ -117,7 +117,9 @@ server.socket=ctx.wrap_socket(server.socket,server_side=True); server.serve_fore
         # OpenSSH daemon with a one-off key and exact known_hosts pin, loopback only.
         sshd = shutil.which("sshd") or "/usr/sbin/sshd"
         pathlib.Path("/run/sshd").mkdir(mode=0o755, parents=True, exist_ok=True)
-        login_user = os.environ.get("SUDO_USER")
+        # CI supplies a disposable local account; developer runs default to
+        # the invoking sudo user. Never create or alter an account here.
+        login_user = os.environ.get("MIURA_SSH_TEST_USER") or os.environ.get("SUDO_USER")
         if not login_user or login_user == "root":
             raise SystemExit("run via sudo from a non-root account so SSH can test an unlocked local identity")
         account = pwd.getpwnam(login_user)
