@@ -27,6 +27,57 @@ class PackageReleasePreconditionTests(unittest.TestCase):
             self.assertIn("no coincide", result.stderr)
             self.assertFalse(output.exists())
 
+    def test_candidate_version_is_built_and_validated_without_changing_stable_manifest(self):
+        stable_before = (ROOT / "version.json").read_bytes()
+        with tempfile.TemporaryDirectory(prefix="miura-package-candidate-", dir="/tmp") as temp:
+            output = pathlib.Path(temp) / "candidate"
+            result = subprocess.run(
+                [sys.executable, str(PACKAGE_SCRIPT), "1.0.49", str(output), "--candidate"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            candidate = json.loads((output / "candidate.json").read_text(encoding="utf-8"))
+            self.assertEqual(candidate["version"], "1.0.49")
+            self.assertTrue(candidate["candidate"])
+            self.assertTrue((output / candidate["installer"]).is_file())
+            self.assertFalse((output / "miura-panel-update-manifest.json").exists())
+            self.assertFalse((output / "RELEASE_NOTES.md").exists())
+        self.assertEqual((ROOT / "version.json").read_bytes(), stable_before)
+
+    def test_candidate_must_be_newer_than_stable_and_output_outside_checkout(self):
+        with tempfile.TemporaryDirectory(prefix="miura-package-candidate-invalid-", dir="/tmp") as temp:
+            output = pathlib.Path(temp) / "output"
+            result = subprocess.run(
+                [sys.executable, str(PACKAGE_SCRIPT), "1.0.48", str(output), "--candidate"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("superior", result.stderr)
+            inside = ROOT / "candidate-output-test"
+            try:
+                result = subprocess.run(
+                    [sys.executable, str(PACKAGE_SCRIPT), "1.0.49", str(inside), "--candidate"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=10,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("fuera del checkout", result.stderr)
+                self.assertFalse(inside.exists())
+            finally:
+                if inside.exists():
+                    inside.rmdir()
+
     def test_nonempty_output_directory_is_rejected_without_changes(self):
         version = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["version"]
         with tempfile.TemporaryDirectory(prefix="miura-package-nonempty-") as temp:
