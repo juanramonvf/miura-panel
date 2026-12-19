@@ -128,7 +128,7 @@ server.socket=ctx.wrap_socket(server.socket,server_side=True); server.serve_fore
         run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(client_key)])
         auth_dir = pathlib.Path(tempfile.mkdtemp(prefix="miura-ssh-authorized-"))
         os.chown(auth_dir, account.pw_uid, account.pw_gid)
-        os.chmod(auth_dir, 0o711)
+        os.chmod(auth_dir, 0o700)
         authorized = auth_dir / "authorized_keys"
         authorized.write_bytes(pathlib.Path(str(client_key) + ".pub").read_bytes())
         os.chown(authorized, account.pw_uid, account.pw_gid)
