@@ -46,7 +46,7 @@ jobs:
           restore_policy() { if [[ "$POLICY_WAS_PRESENT" == 1 ]]; then sudo cp -a "$RUNNER_TEMP/policy-rc.d.original" /usr/sbin/policy-rc.d; else sudo rm -f /usr/sbin/policy-rc.d; fi; }
           trap restore_policy EXIT
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server openssl curl
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server openssl curl python3-psutil
           restore_policy
           trap - EXIT
           sudo systemctl stop ssh.service ssh.socket sshd.service 2>/dev/null || true
