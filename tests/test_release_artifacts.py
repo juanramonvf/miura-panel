@@ -94,10 +94,17 @@ class ReleaseArtifactTests(unittest.TestCase):
         self.assertEqual(manifest["sha256"], digest)
         self.assertRegex(manifest["installer"], r"^https://")
         self.assertRegex(manifest["sha256"], r"^[0-9a-f]{64}$")
+        if self.version == "1.0.49":
+            self.assertEqual(
+                manifest["installer"],
+                "https://github.com/juanramonvf/miura-panel/releases/download/v1.0.49/"
+                "install-spanish-empire-panel-v1.0.49.sh",
+            )
         if self.check_example_manifest:
             # Prefer a version-specific sample while preserving the generic
             # v1.0.35 sample for checkouts that have not prepared a new release.
-            self.assertIn(f"development/v{self.version}-candidate", manifest["installer"])
+            channel = f"v{self.version}" if self.version == "1.0.49" else f"development/v{self.version}-candidate"
+            self.assertIn(f"/releases/download/{channel}/", manifest["installer"])
             self.assertTrue(manifest["installer"].endswith(
                 f"install-spanish-empire-panel-v{self.version}.sh"
             ))

@@ -2,19 +2,21 @@
 
 Miura Panel presenta información del sistema mediante HTTP de solo lectura y permite configurar el acceso administrativo mediante HTTPS autenticado.
 
-## v1.0.48 candidate
+## v1.0.49
 
-La cabecera mantiene visible el estado de versión aunque falle la comprobación del feed. Solo anuncia una actualización cuando el SemVer publicado es mayor que el instalado. La actualización y comprobación manual requieren HTTPS con sesión administradora; el panel observa progreso/reconexión y evita recargas completas.
+Refuerza la validación del instalador, las actualizaciones y el rollback, preservando la configuración y el estado de servicios/timers. La actualización y comprobación manual requieren HTTPS con sesión administradora; el panel observa progreso/reconexión y evita recargas completas.
 
 En una instalación nueva normal, el instalador ofrece el asistente de primer arranque: selecciona explícitamente las redes/interfases LAN, WireGuard (`wg*`), ZeroTier (`zt*`) y peers Tailscale descubiertos localmente; no toca el firewall. Docker, interfaces virtuales y loopback no se ofrecen. Cada peer Tailscale se autoriza individualmente (/32), nunca todo el rango CGNAT. Si no puede enumerar interfaces, ofrece introducir CIDR privados explícitos; el valor inicial queda solo en loopback.
 
 Si habilitas HTTPS, el mismo asistente crea la cuenta administradora, configura el certificado y valida el endpoint antes de activar el servicio. Puedes usar un certificado local autofirmado, un PEM existente o Let’s Encrypt. El HTTPS escucha en las interfaces de red, pero aplica la allowlist y exige sesión autenticada. El instalador no abre puertos ni cambia reglas de firewall. Al terminar muestra las URL HTTP y HTTPS exactas; el panel HTTP muestra un enlace a administración HTTPS cuando está activa.
 
-Verifica y ejecuta el instalador autocontenido:
+Verifica y ejecuta el instalador autocontenido publicado:
 
 ```sh
-(cd artifacts/v1.0.48 && sha256sum -c install-spanish-empire-panel-v1.0.48.sh.sha256)
-sudo ./artifacts/v1.0.48/install-spanish-empire-panel-v1.0.48.sh --normal
+curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.49/install-spanish-empire-panel-v1.0.49.sh
+curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.49/install-spanish-empire-panel-v1.0.49.sh.sha256
+sha256sum -c install-spanish-empire-panel-v1.0.49.sh.sha256
+sudo bash install-spanish-empire-panel-v1.0.49.sh --normal
 ```
 
 La administración puede omitirse y configurarse más adelante desde consola con `sudo miura-panel-admin-setup`. Sin una terminal interactiva, el instalador no solicita credenciales ni activa HTTPS; la vista HTTP mantiene el modo de solo lectura.
@@ -28,7 +30,7 @@ Las actualizaciones no repiten el asistente ni vuelven a pedir credenciales. Con
 Para instalar en un prefijo temporal sin iniciar servicios del anfitrión:
 
 ```sh
-MIURA_ROOT_PREFIX=/tmp/miura-test-root bash dist/install-spanish-empire-panel-v1.0.45.sh --normal
+MIURA_ROOT_PREFIX=/tmp/miura-test-root bash dist/install-spanish-empire-panel-v1.0.49.sh --normal
 ```
 
 En ese modo, el instalador usa `systemctl --root` solo para preparar enlaces de arranque bajo el prefijo. No arranca ni modifica el gestor systemd del anfitrión.

@@ -32,7 +32,7 @@ class PackageReleasePreconditionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="miura-package-candidate-", dir="/tmp") as temp:
             output = pathlib.Path(temp) / "candidate"
             result = subprocess.run(
-                [sys.executable, str(PACKAGE_SCRIPT), "1.0.49", str(output), "--candidate"],
+                [sys.executable, str(PACKAGE_SCRIPT), "1.0.50", str(output), "--candidate"],
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
@@ -41,7 +41,7 @@ class PackageReleasePreconditionTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             candidate = json.loads((output / "candidate.json").read_text(encoding="utf-8"))
-            self.assertEqual(candidate["version"], "1.0.49")
+            self.assertEqual(candidate["version"], "1.0.50")
             self.assertTrue(candidate["candidate"])
             self.assertTrue((output / candidate["installer"]).is_file())
             self.assertFalse((output / "miura-panel-update-manifest.json").exists())
@@ -64,7 +64,7 @@ class PackageReleasePreconditionTests(unittest.TestCase):
             inside = ROOT / "candidate-output-test"
             try:
                 result = subprocess.run(
-                    [sys.executable, str(PACKAGE_SCRIPT), "1.0.49", str(inside), "--candidate"],
+                    [sys.executable, str(PACKAGE_SCRIPT), "1.0.50", str(inside), "--candidate"],
                     cwd=ROOT,
                     capture_output=True,
                     text=True,
