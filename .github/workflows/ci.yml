@@ -9,6 +9,8 @@ on:
       - development/v1.0.37-candidate
       - development/v1.0.38-candidate
       - development/v1.0.39-candidate
+      - development/v1.0.49-candidate
+      - openclaw/miura-upgrade-hardening-ci
   pull_request:
     branches:
       - main
@@ -17,6 +19,8 @@ on:
       - development/v1.0.37-candidate
       - development/v1.0.38-candidate
       - development/v1.0.39-candidate
+      - development/v1.0.49-candidate
+      - openclaw/miura-upgrade-hardening-ci
   workflow_dispatch:
 
 permissions:

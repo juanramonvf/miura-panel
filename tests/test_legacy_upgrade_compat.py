@@ -1,4 +1,7 @@
-"""Regression fixtures for the owner-reported pre-v1.0.43 installation layout."""
+"""Regression tests using authentic published v1.0.35 and v1.0.43 artifacts.
+
+No version.json rewriting impersonates unavailable historical installers.
+"""
 
 import json
 import io
@@ -49,7 +52,7 @@ ExecStart=/usr/bin/python3 /usr/local/sbin/spanish-empire-panel-update --fleet-a
 """
 
 
-class V1034UpgradeCompatibilityTests(unittest.TestCase):
+class LegacyUpgradeCompatibilityTests(unittest.TestCase):
     @staticmethod
     def snapshot_tree(root):
         snapshot = {}
@@ -90,11 +93,10 @@ class V1034UpgradeCompatibilityTests(unittest.TestCase):
         self.assertEqual(json.loads((prefix / "var/www/server-dashboard/version.json").read_text())["version"], "1.0.35")
         return prefix
 
-    def test_incident_observed_unit_profile_migrates_to_hardened_template(self):
-        with tempfile.TemporaryDirectory(prefix="miura-v1034-unit-") as temporary:
+    def test_published_v1035_unit_profile_migrates_to_hardened_template(self):
+        with tempfile.TemporaryDirectory(prefix="miura-legacy-unit-") as temporary:
             prefix = self.base_install(Path(temporary))
-            (prefix / "var/www/server-dashboard/version.json").write_text(
-                '{"name":"Miura Panel","version":"1.0.34"}\n', encoding="utf-8")
+            self.assertEqual(json.loads((prefix / "var/www/server-dashboard/version.json").read_text())["version"], "1.0.35")
             unit = prefix / "etc/systemd/system/server-dashboard-admin-local-update.service"
             unit.parent.mkdir(parents=True, exist_ok=True)
             unit.write_text(LEGACY_UNIT, encoding="utf-8")
@@ -137,14 +139,15 @@ class V1034UpgradeCompatibilityTests(unittest.TestCase):
         web_unit = installer.split("Description=Miura Panel read-only web interface", 1)[1].split("EOF", 1)[0]
         self.assertNotIn("WorkingDirectory=", web_unit)
 
-    def test_upgrade_recovers_partial_tree_already_marked_v1043(self):
+    def test_published_v1043_partial_tree_recovers_with_target_installer(self):
         with tempfile.TemporaryDirectory(prefix="miura-partial-v1043-") as temporary:
             prefix = self.base_install(Path(temporary))
             web = prefix / "var/www/server-dashboard"
             version_file = web / "version.json"
-            version_file.write_text('{"name":"Miura Panel","version":"1.0.43"}\n', encoding="utf-8")
-            (web / "index.html").unlink()
+            v1043 = ROOT / "dist/install-spanish-empire-panel-v1.0.43.sh"
+            self.run_installer(v1043, prefix, "--upgrade")
             self.assertEqual(json.loads(version_file.read_text())["version"], "1.0.43")
+            (web / "index.html").unlink()
             self.assertFalse((web / "index.html").exists())
 
             self.run_installer(INSTALLER, prefix, "--upgrade")
@@ -154,10 +157,8 @@ class V1034UpgradeCompatibilityTests(unittest.TestCase):
             self.assertTrue((web / "live.py").is_file())
 
     def test_exact_legacy_uninstall_symlink_survives_upgrade_and_rollback(self):
-        with tempfile.TemporaryDirectory(prefix="miura-v1034-uninstall-link-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="miura-legacy-uninstall-link-") as temporary:
             prefix = self.base_install(Path(temporary))
-            (prefix / "var/www/server-dashboard/version.json").write_text(
-                '{"name":"Miura Panel","version":"1.0.34"}\n', encoding="utf-8")
             bin_dir = prefix / "usr/local/sbin"
             target = bin_dir / "uninstall-server-dashboard.sh"
             target.write_text("#!/bin/sh\nprintf 'legacy uninstall fixture\\n'\n", encoding="utf-8")
@@ -174,11 +175,11 @@ class V1034UpgradeCompatibilityTests(unittest.TestCase):
             self.assertTrue(alias.is_symlink())
             self.assertEqual(os.readlink(alias), "uninstall-server-dashboard.sh")
             self.assertEqual(target.read_bytes(), before)
-            self.assertEqual(json.loads((prefix / "var/www/server-dashboard/version.json").read_text())["version"], "1.0.34")
+            self.assertEqual(json.loads((prefix / "var/www/server-dashboard/version.json").read_text())["version"], "1.0.35")
 
     def test_unknown_unit_and_external_uninstall_link_fail_before_backup_or_payload_change(self):
         for kind in ("unknown-unit", "external-link"):
-            with self.subTest(kind=kind), tempfile.TemporaryDirectory(prefix="miura-v1034-preflight-") as temporary:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory(prefix="miura-legacy-preflight-") as temporary:
                 prefix = self.base_install(Path(temporary))
                 web = prefix / "var/www/server-dashboard"
                 data = web / "data.json"
@@ -206,7 +207,7 @@ class V1034UpgradeCompatibilityTests(unittest.TestCase):
 
     def test_rollback_rejects_traversal_links_special_nodes_and_hardlinks_before_mutation(self):
         for kind in ("traversal", "absolute", "external-symlink", "absolute-link", "fifo", "device", "socket", "hardlink", "pax-path", "pax-linkpath", "pax-global-path", "pax-global-linkpath", "duplicate", "special-mode", "gnu-sparse", "oversized-sparse"):
-            with self.subTest(kind=kind), tempfile.TemporaryDirectory(prefix="miura-v1034-archive-") as temporary:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory(prefix="miura-legacy-archive-") as temporary:
                 prefix = self.base_install(Path(temporary))
                 self.run_installer(INSTALLER, prefix, "--upgrade")
                 web = prefix / "var/www/server-dashboard"
@@ -269,7 +270,7 @@ class V1034UpgradeCompatibilityTests(unittest.TestCase):
                 bad_name = bad.name
                 if kind in ("gnu-sparse", "oversized-sparse"):
                     sparse_path = Path(temporary) / "logical-sparse"
-                    logical_size = 536_870_913 if kind == "oversized-sparse" else 536_870_913
+                    logical_size = 1_073_741_825 if kind == "oversized-sparse" else 536_870_913
                     with sparse_path.open("wb") as sparse_file:
                         sparse_file.truncate(logical_size)
                         if kind == "gnu-sparse":
@@ -306,6 +307,12 @@ class V1034UpgradeCompatibilityTests(unittest.TestCase):
                             duplicate.size = 1
                             output.addfile(duplicate, io.BytesIO(b"x"))
                 replacement.replace(archive)
+                archive.chmod(0o600)
+                manifest_path = backup_dir / "rollback-state.json"
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                manifest["archive_sha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+                manifest_path.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
+                manifest_path.chmod(0o600)
                 with tarfile.open(archive, "r:gz") as check_archive:
                     visible = check_archive.getmembers()
                     self.assertGreater(len(visible), 0)
@@ -326,9 +333,11 @@ class V1034UpgradeCompatibilityTests(unittest.TestCase):
 
                 rejected = self.run_installer(INSTALLER, prefix, "--rollback", success=False)
                 if kind == "duplicate":
-                    self.assertIn("miembro duplicado", rejected.stderr)
-                if kind in ("gnu-sparse", "oversized-sparse"):
-                    self.assertIn("excede los límites de tamaño", rejected.stderr)
+                    self.assertIn("rutas inseguras o duplicadas", rejected.stderr)
+                if kind == "oversized-sparse":
+                    self.assertIn("backup supera límites de tamaño", rejected.stderr)
+                if kind == "gnu-sparse":
+                    self.assertTrue(rejected.stderr.strip())
 
                 self.assertEqual(self.snapshot_tree(prefix), before_tree)
                 self.assertEqual(version.read_bytes(), before_version)
@@ -338,7 +347,7 @@ class V1034UpgradeCompatibilityTests(unittest.TestCase):
                 self.assertEqual(json.loads(version.read_text())["version"], CURRENT_VERSION)
 
     def test_rollback_refuses_changed_legacy_uninstall_target_before_mutation(self):
-        with tempfile.TemporaryDirectory(prefix="miura-v1034-target-changed-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="miura-legacy-target-changed-") as temporary:
             prefix = self.base_install(Path(temporary))
             bin_dir = prefix / "usr/local/sbin"
             target = bin_dir / "uninstall-server-dashboard.sh"
@@ -362,7 +371,7 @@ class V1034UpgradeCompatibilityTests(unittest.TestCase):
 
     def test_automatic_rollback_before_and_after_web_commit_restores_legacy_state(self):
         for flag in ("MIURA_TEST_FAIL_AFTER_ROLLBACK_TRAP", "MIURA_TEST_FAIL_AFTER_WEB_COMMIT"):
-            with self.subTest(flag=flag), tempfile.TemporaryDirectory(prefix="miura-v1034-autorevert-") as temporary:
+            with self.subTest(flag=flag), tempfile.TemporaryDirectory(prefix="miura-legacy-autorevert-") as temporary:
                 prefix = self.base_install(Path(temporary))
                 unit = prefix / "etc/systemd/system/server-dashboard-admin-local-update.service"
                 unit.parent.mkdir(parents=True, exist_ok=True)

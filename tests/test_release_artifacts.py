@@ -27,11 +27,12 @@ EXPECTED_PAYLOAD = {
     "admin-reset.html", "sep-logo.png", "collect.py", "live.py",
     "admin-web.py", "admin-setup.py", "admin-fleet.py", "fleet.py",
     "fleet-docker.py", "fleet-receiver.py", "docker-action.py",
-    "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py", "network_access.py",
+    "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py", "network_access.py", "upgrade_state.py",
 }
 # This is the v1.0.34 stable main commit, kept fixed so future main updates
 # cannot silently stop testing compatibility with already-installed panels.
 V1034_STABLE_REF = "b262303b7c891a667eb6ade550d623ab94558ea1"
+V1039_INSTALLER = DIST / "install-spanish-empire-panel-v1.0.39.sh"
 
 
 class ReleaseArtifactTests(unittest.TestCase):
@@ -74,7 +75,7 @@ class ReleaseArtifactTests(unittest.TestCase):
             self.fail(f"{args} debía fallar, pero terminó correctamente")
         return result
 
-    def test_sha256_and_v1034_manifest_contract(self):
+    def test_sha256_and_legacy_manifest_contract(self):
         for checksum_file in (self.installer_sha, self.manifest_sha):
             result = subprocess.run(
                 ["sha256sum", "-c", checksum_file.name],
@@ -93,10 +94,17 @@ class ReleaseArtifactTests(unittest.TestCase):
         self.assertEqual(manifest["sha256"], digest)
         self.assertRegex(manifest["installer"], r"^https://")
         self.assertRegex(manifest["sha256"], r"^[0-9a-f]{64}$")
+        if self.version == "1.0.49":
+            self.assertEqual(
+                manifest["installer"],
+                "https://github.com/juanramonvf/miura-panel/releases/download/v1.0.49/"
+                "install-spanish-empire-panel-v1.0.49.sh",
+            )
         if self.check_example_manifest:
             # Prefer a version-specific sample while preserving the generic
             # v1.0.35 sample for checkouts that have not prepared a new release.
-            self.assertIn(f"development/v{self.version}-candidate", manifest["installer"])
+            channel = f"v{self.version}" if self.version == "1.0.49" else f"development/v{self.version}-candidate"
+            self.assertIn(f"/releases/download/{channel}/", manifest["installer"])
             self.assertTrue(manifest["installer"].endswith(
                 f"install-spanish-empire-panel-v{self.version}.sh"
             ))
@@ -182,26 +190,28 @@ class ReleaseArtifactTests(unittest.TestCase):
             self.run_installer(prefix, "--upgrade")
             self.assertIn(legacy, config.read_text(encoding="utf-8"))
 
-    def test_demo_mode_survives_v1034_upgrade_and_manual_rollback(self):
+    def test_demo_mode_survives_published_v1039_upgrade_and_manual_rollback(self):
         with tempfile.TemporaryDirectory(prefix="miura-release-demo-") as temp:
             prefix = pathlib.Path(temp) / "root"
-            self.run_installer(prefix, "--demo")
+            env = os.environ.copy(); env["MIURA_ROOT_PREFIX"] = str(prefix)
+            subprocess.run(["bash", str(V1039_INSTALLER), "--demo"], env=env, check=True, capture_output=True, text=True, timeout=60)
             conf = prefix / "etc/server-dashboard.conf"
             web = prefix / "var/www/server-dashboard"
             config = conf.read_text(encoding="utf-8")
             self.assertIn("DASHBOARD_MODE=demo", config)
             self.assertIn("DASHBOARD_BIND_IP=127.0.0.1", config)
 
-            # Model the persistent configuration and installed version on v1.0.34.
+            # Start from the authentic v1.0.39 installer, then apply explicit operator settings.
             old_config = (
                 "DASHBOARD_MODE=demo\n"
                 "DASHBOARD_BIND_IP=0.0.0.0\n"
                 "DASHBOARD_PORT=8891\n"
                 "DASHBOARD_TITLE=Keep this title\n"
+                "DASHBOARD_ALLOWED_NETWORKS=127.0.0.1/32\n"
             )
             conf.write_text(old_config, encoding="utf-8")
-            (web / "version.json").write_text('{"version":"1.0.34"}\n', encoding="utf-8")
-            (web / "v1034-sentinel.txt").write_text("restore me\n", encoding="utf-8")
+            self.assertEqual(json.loads((web / "version.json").read_text())["version"], "1.0.39")
+            (web / "v1039-sentinel.txt").write_text("restore me\n", encoding="utf-8")
 
             self.run_installer(prefix, "--upgrade")
             upgraded = conf.read_text(encoding="utf-8")
@@ -212,14 +222,15 @@ class ReleaseArtifactTests(unittest.TestCase):
             self.assertEqual(json.loads((web / "version.json").read_text())["version"], self.version)
 
             self.run_installer(prefix, "--rollback")
-            self.assertEqual(json.loads((web / "version.json").read_text())["version"], "1.0.34")
-            self.assertEqual((web / "v1034-sentinel.txt").read_text(), "restore me\n")
+            self.assertEqual(json.loads((web / "version.json").read_text())["version"], "1.0.39")
+            self.assertEqual((web / "v1039-sentinel.txt").read_text(), "restore me\n")
             self.assertIn("DASHBOARD_MODE=demo", conf.read_text(encoding="utf-8"))
 
-    def test_failed_upgrade_rolls_back_demo_config_and_web_tree(self):
+    def test_failed_published_v1039_upgrade_rolls_back_demo_config_and_web_tree(self):
         with tempfile.TemporaryDirectory(prefix="miura-release-failure-") as temp:
             prefix = pathlib.Path(temp) / "root"
-            self.run_installer(prefix, "--demo")
+            env = os.environ.copy(); env["MIURA_ROOT_PREFIX"] = str(prefix)
+            subprocess.run(["bash", str(V1039_INSTALLER), "--demo"], env=env, check=True, capture_output=True, text=True, timeout=60)
             conf = prefix / "etc/server-dashboard.conf"
             web = prefix / "var/www/server-dashboard"
             old_config = (
@@ -227,14 +238,15 @@ class ReleaseArtifactTests(unittest.TestCase):
                 "DASHBOARD_BIND_IP=0.0.0.0\n"
                 "DASHBOARD_BIND_IP=127.0.0.1\n"
                 "DASHBOARD_PORT=8877\n"
+                "DASHBOARD_ALLOWED_NETWORKS=127.0.0.1/32\n"
             )
             conf.write_text(old_config, encoding="utf-8")
-            (web / "version.json").write_text('{"version":"1.0.34"}\n', encoding="utf-8")
+            self.assertEqual(json.loads((web / "version.json").read_text())["version"], "1.0.39")
             (web / "rollback-sentinel.txt").write_text("old tree\n", encoding="utf-8")
 
             self.run_installer(prefix, "--upgrade", expect_success=False)
             self.assertEqual(conf.read_text(encoding="utf-8"), old_config)
-            self.assertEqual(json.loads((web / "version.json").read_text())["version"], "1.0.34")
+            self.assertEqual(json.loads((web / "version.json").read_text())["version"], "1.0.39")
             self.assertEqual((web / "rollback-sentinel.txt").read_text(), "old tree\n")
 
     def test_normal_http_never_serves_admin_login_or_configuration(self):
@@ -253,13 +265,14 @@ class ReleaseArtifactTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             base = f"http://127.0.0.1:{server.server_address[1]}"
+            local_http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             try:
                 for path in ("/admin", "/admin.html", "/%61dmin.html",
                              "/nested/../admin.html", "/admin-login.html", "/admin-reset.html"):
                     with self.subTest(path=path), self.assertRaises(urllib.error.HTTPError) as error:
-                        urllib.request.urlopen(base + path, timeout=3)
+                        local_http.open(base + path, timeout=3)
                     self.assertEqual(error.exception.code, 404)
-                with urllib.request.urlopen(base + "/api/preferences", timeout=3) as response:
+                with local_http.open(base + "/api/preferences", timeout=3) as response:
                     self.assertEqual(response.status, 200)
                     self.assertEqual(json.loads(response.read()), {"servers": [], "disk_aliases": {}})
             finally:
@@ -300,8 +313,10 @@ class ReleaseArtifactTests(unittest.TestCase):
             thread.start()
             base = f"http://127.0.0.1:{server.server_address[1]}"
 
+            local_http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
             def get_json(path):
-                with urllib.request.urlopen(base + path, timeout=3) as response:
+                with local_http.open(base + path, timeout=3) as response:
                     return response.status, json.loads(response.read())
 
             def post_status(path):
@@ -315,7 +330,7 @@ class ReleaseArtifactTests(unittest.TestCase):
                     },
                 )
                 try:
-                    with urllib.request.urlopen(request, timeout=3) as response:
+                    with local_http.open(request, timeout=3) as response:
                         return response.status
                 except urllib.error.HTTPError as exc:
                     return exc.code
@@ -335,7 +350,7 @@ class ReleaseArtifactTests(unittest.TestCase):
 
                 admin_request = urllib.request.Request(base + "/admin.html")
                 with self.assertRaises(urllib.error.HTTPError) as error:
-                    urllib.request.urlopen(admin_request, timeout=3)
+                    local_http.open(admin_request, timeout=3)
                 self.assertEqual(error.exception.code, 404)
 
                 module.MODE = "normal"
@@ -344,7 +359,7 @@ class ReleaseArtifactTests(unittest.TestCase):
                     with self.subTest(runtime_source=path):
                         request = urllib.request.Request(base + path)
                         with self.assertRaises(urllib.error.HTTPError) as error:
-                            urllib.request.urlopen(request, timeout=3)
+                            local_http.open(request, timeout=3)
                         self.assertEqual(error.exception.code, 404)
                 self.assertEqual(post_status("/api/docker-action"), 403)
             finally:

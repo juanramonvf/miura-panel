@@ -847,13 +847,14 @@ WantedBy=multi-user.target
             self.assertNotEqual(legacy.returncode, 0)
             self.assertIn("PermissionError", legacy.stderr)
 
-            def check_status():
+            def check_status(expected_status=None):
                 st = module.STATUS.stat()
                 self.assertEqual((st.st_uid, st.st_gid, st.st_mode & 0o777), (0, read_gid, 0o640))
+                expected_status = expected_status or {"enabled": True}
                 for account in (web, admin):
                     result = as_service(account, read, module.STATUS)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(json.loads(result.stdout), {"enabled": True})
+                    self.assertEqual(json.loads(result.stdout), expected_status)
                     denied = as_service(account, "import sys; open(sys.argv[1], 'ab')", module.STATUS)
                     self.assertIn("PermissionError", denied.stderr)
 
@@ -874,11 +875,15 @@ WantedBy=multi-user.target
                 check_status()
                 module.STATUS.unlink()
                 module.complete_activation()
-                check_status()
+                enabled_status = {
+                    "enabled": True,
+                    "url": "https://127.0.0.1:8767/configuracion",
+                }
+                check_status(enabled_status)
                 status_snapshot = module.snapshot(module.STATUS)
                 module.STATUS.unlink()
                 module.restore_snapshot(module.STATUS, status_snapshot)
-                check_status()
+                check_status(enabled_status)
             for path, mode in zip(private, (0o400, 0o400, 0o600)):
                 self.assertEqual(path.stat().st_mode & 0o777, mode)
                 self.assertIn("PermissionError", as_service(web, read, path).stderr)

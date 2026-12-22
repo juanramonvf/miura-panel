@@ -11,8 +11,16 @@ permissions:
 
 jobs:
   tests-and-package:
-    name: Tests, package, SHA256, payload, demo
-    runs-on: ubuntu-24.04
+    name: Tests, package, SHA256, payload, demo (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: ARM64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -24,8 +32,24 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Python test dependency
-        run: python -m pip install --disable-pip-version-check psutil
+      - name: Install isolated integration dependencies
+        run: |
+          python -m pip install --disable-pip-version-check psutil
+          if sudo test -e /usr/sbin/policy-rc.d; then
+            sudo cp -a /usr/sbin/policy-rc.d "$RUNNER_TEMP/policy-rc.d.original"
+            POLICY_WAS_PRESENT=1
+          else
+            POLICY_WAS_PRESENT=0
+          fi
+          printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d >/dev/null
+          sudo chmod 0755 /usr/sbin/policy-rc.d
+          restore_policy() { if [[ "$POLICY_WAS_PRESENT" == 1 ]]; then sudo cp -a "$RUNNER_TEMP/policy-rc.d.original" /usr/sbin/policy-rc.d; else sudo rm -f /usr/sbin/policy-rc.d; fi; }
+          trap restore_policy EXIT
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server openssl curl python3-psutil
+          restore_policy
+          trap - EXIT
+          sudo systemctl stop ssh.service ssh.socket sshd.service 2>/dev/null || true
 
       - name: Compile Python and check shell syntax
         run: |
@@ -68,10 +92,50 @@ jobs:
           export MIURA_MANIFEST_PATH="$RUNNER_TEMP/miura-release-package/miura-panel-update-manifest.json"
           python scripts/ci/run_unittest.py --run --start-directory tests --report-file "$RUNNER_TEMP/generated-package-test-failures.txt"
 
+      - name: Run privileged permission and admin identity regressions in isolation
+        env:
+          MIURA_RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -Eeuo pipefail
+          VERSION="${MIURA_RELEASE_VERSION#v}"
+          if [[ -z "$VERSION" ]]; then VERSION="$(python -c 'import json; print(json.load(open("version.json"))["version"])')"; fi
+          test -z "$(getent passwd sep-admin || true)" || { echo 'Refusing to reuse a pre-existing sep-admin account on the runner' >&2; exit 1; }
+          sudo useradd --system --no-create-home --user-group --home-dir /nonexistent --shell /usr/sbin/nologin sep-admin
+          cleanup_test_account() {
+            sudo userdel sep-admin 2>/dev/null || true
+            sudo groupdel sep-admin 2>/dev/null || true
+          }
+          trap cleanup_test_account EXIT
+          sudo env \
+            MIURA_INSTALLER_PATH="$RUNNER_TEMP/miura-release-package/install-spanish-empire-panel-v${VERSION}.sh" \
+            MIURA_MANIFEST_PATH="$RUNNER_TEMP/miura-release-package/miura-panel-update-manifest.json" \
+            python3 -m unittest -v \
+              tests.test_web_service_permissions \
+              tests.test_admin_https_bootstrap.AdminHttpsBootstrapTests.test_admin_identity_can_read_runtime_files_and_only_write_allowlisted_paths \
+              tests.test_admin_https_bootstrap.AdminHttpsBootstrapTests.test_admin_status_permissions_on_upgrade_creation_and_restore \
+              tests.test_legacy_symlink_upgrade.LegacyAdminSetupSymlinkUpgradeTests.test_foreign_owned_referent_is_rejected
+
+      - name: Exercise real Miura systemd, TLS, and strict-host-key SSH in isolation
+        env:
+          MIURA_RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -Eeuo pipefail
+          VERSION="${MIURA_RELEASE_VERSION#v}"
+          if [[ -z "$VERSION" ]]; then VERSION="$(python -c 'import json; print(json.load(open("version.json"))["version"])')"; fi
+          test -z "$(getent passwd miura-ssh-test || true)" || { echo 'Refusing to reuse a pre-existing miura-ssh-test account on the runner' >&2; exit 1; }
+          sudo useradd --create-home --user-group --shell /bin/bash miura-ssh-test
+          cleanup_ssh_test_account() {
+            sudo userdel --remove miura-ssh-test 2>/dev/null || true
+            sudo groupdel miura-ssh-test 2>/dev/null || true
+          }
+          trap cleanup_ssh_test_account EXIT
+          sudo passwd --delete miura-ssh-test
+          sudo env SUDO_USER=miura-ssh-test MIURA_SSH_TEST_USER=miura-ssh-test MIURA_INSTALLER_PATH="$RUNNER_TEMP/miura-release-package/install-spanish-empire-panel-v${VERSION}.sh" python3 tests/integration/systemd_tls_ssh.py
+
       - name: Upload validated release package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: miura-release-package
+          name: miura-release-package-${{ matrix.arch }}
           path: ${{ runner.temp }}/miura-release-package/
           if-no-files-found: error
           overwrite: true

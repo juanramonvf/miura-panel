@@ -21,7 +21,7 @@ MARKER = b"__MIURA_PANEL_SOURCE_ARCHIVE_BELOW__\n"
 ALLOWED = {
     "version.json", "index.html", "admin.html", "admin-login.html", "admin-reset.html", "sep-logo.png",
     "collect.py", "live.py", "admin-web.py", "admin-setup.py", "admin-fleet.py", "fleet.py",
-    "fleet-docker.py", "fleet-receiver.py", "docker-action.py", "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py", "network_access.py",
+    "fleet-docker.py", "fleet-receiver.py", "docker-action.py", "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py", "network_access.py", "upgrade_state.py",
 }
 
 
@@ -39,7 +39,7 @@ def checked_version(path: pathlib.Path) -> str:
     return value
 
 
-def verify_installer(installer: pathlib.Path, version: str) -> str:
+def verify_installer(installer: pathlib.Path, version: str, source_root: pathlib.Path = ROOT) -> str:
     raw = installer.read_bytes()
     if len(raw) > MAX_LEGACY_INSTALLER:
         fail(f"instalador supera 2 MiB y deja de ser compatible con el actualizador v1.0.34 ({len(raw)} bytes)")
@@ -78,7 +78,7 @@ def verify_installer(installer: pathlib.Path, version: str) -> str:
                     fail(f"miembro de payload inseguro/no permitido: {member.name}")
                 found.add(p.parts[1])
                 embedded = tar.extractfile(member)
-                if embedded is None or embedded.read() != (ROOT / p.parts[1]).read_bytes():
+                if embedded is None or embedded.read() != (source_root / p.parts[1]).read_bytes():
                     fail(f"payload no coincide con el árbol fuente: {member.name}")
             if found != ALLOWED:
                 fail("payload no contiene el conjunto de archivos permitido")
@@ -160,22 +160,51 @@ def test_demo_install(installer: pathlib.Path, version: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("version", help="versión semver a empaquetar; debe coincidir con version.json")
+    parser.add_argument("version", help="versión semver a empaquetar")
     parser.add_argument("output_dir", type=pathlib.Path)
+    parser.add_argument("--candidate", action="store_true",
+                        help="genera y valida una candidata aislada, sin metadatos de release")
     args = parser.parse_args()
-    version = checked_version(ROOT / "version.json")
-    if args.version != version:
-        fail(f"tag/versión {args.version} no coincide con version.json {version}")
+    stable_version = checked_version(ROOT / "version.json")
+    if not re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", args.version):
+        fail("versión inválida; se exige semver X.Y.Z sin sufijo")
+    if args.candidate:
+        if tuple(map(int, args.version.split("."))) <= tuple(map(int, stable_version.split("."))):
+            fail(f"la candidata debe ser superior a la versión estable {stable_version}")
+    elif args.version != stable_version:
+        fail(f"tag/versión {args.version} no coincide con version.json {stable_version}")
     out = args.output_dir.resolve()
+    if args.candidate and out.is_relative_to(ROOT):
+        fail("la salida candidata debe estar fuera del checkout")
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
         fail(f"el directorio de salida no está vacío: {out}")
-    env = os.environ.copy()
-    env["MIURA_OUTPUT_DIR"] = str(out)
-    subprocess.run(["bash", str(ROOT / "build-installer.sh")], env=env, check=True)
-    installer = out / f"install-spanish-empire-panel-v{version}.sh"
-    digest = verify_installer(installer, version)
-    test_demo_install(installer, version)
+    source_root = ROOT
+    candidate_stage = None
+    if args.candidate:
+        candidate_stage = tempfile.TemporaryDirectory(prefix="miura-candidate-source-", dir="/tmp")
+        source_root = pathlib.Path(candidate_stage.name)
+        for name in ALLOWED | {"build-installer.sh", "install-spanish-empire-panel.sh"}:
+            shutil.copy2(ROOT / name, source_root / name)
+        (source_root / "version.json").write_text(
+            json.dumps({"version": args.version}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    try:
+        env = os.environ.copy()
+        env["MIURA_OUTPUT_DIR"] = str(out)
+        subprocess.run(["bash", str(source_root / "build-installer.sh")], env=env, check=True)
+        installer = out / f"install-spanish-empire-panel-v{args.version}.sh"
+        digest = verify_installer(installer, args.version, source_root)
+        test_demo_install(installer, args.version)
+    finally:
+        if candidate_stage is not None:
+            candidate_stage.cleanup()
+    version = args.version
+    if args.candidate:
+        candidate_info = {"candidate": True, "version": version, "installer": installer.name,
+                          "sha256": digest}
+        (out / "candidate.json").write_text(json.dumps(candidate_info, indent=2) + "\n", encoding="utf-8")
+        print(f"Validated candidate v{version}: {installer} ({installer.stat().st_size} bytes), SHA256 {digest}")
+        return
     manifest = {
         "version": version,
         "installer": f"https://github.com/juanramonvf/miura-panel/releases/download/v{version}/{installer.name}",

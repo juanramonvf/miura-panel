@@ -169,7 +169,7 @@ if [[ ! -f "$SCRIPT_DIR/version.json" ]]; then
 import pathlib, shutil, sys, tarfile
 allowed = {
     'version.json', 'index.html', 'admin.html', 'admin-login.html', 'admin-reset.html', 'sep-logo.png',
-    'collect.py', 'live.py', 'admin-web.py', 'admin-setup.py', 'admin-fleet.py', 'fleet.py',
+    'collect.py', 'live.py', 'admin-web.py', 'admin-setup.py', 'admin-fleet.py', 'fleet.py', 'upgrade_state.py',
     'fleet-docker.py', 'fleet-receiver.py', 'docker-action.py', 'docker-updates.py', 'update.py', 'miura-uninstall.py', 'admin-update-trigger.py', 'network_access.py',
 }
 dest = pathlib.Path(sys.argv[2])
@@ -365,10 +365,32 @@ assert_safe_legacy_uninstall_alias() {
     parent_path="$(dirname -- "$parent_path")"
   done
 }
+assert_safe_legacy_update_alias() {
+  local path="$1" target_path parent_path expected_uid target_uid target_mode target_links
+  local parent_uid parent_mode root_boundary
+  [[ "$path" == "$(root_path usr/local/sbin/miura-panel-update)" && -L "$path" ]] || fail 'Alias updater heredado inesperado'
+  [[ "$(readlink -- "$path")" == 'spanish-empire-panel-update' ]] || fail 'El symlink heredado del actualizador apunta a un destino no permitido'
+  target_path="$(root_path usr/local/sbin/spanish-empire-panel-update)"
+  [[ -f "$target_path" && ! -L "$target_path" ]] || fail 'El destino del updater heredado debe ser un archivo regular'
+  expected_uid=0; [[ -z "$ROOT_PREFIX" ]] || expected_uid="$EUID"
+  target_uid="$(stat -c '%u' -- "$target_path")"; target_mode="$(stat -c '%a' -- "$target_path")"; target_links="$(stat -c '%h' -- "$target_path")"
+  [[ "$target_uid" == "$expected_uid" && "$target_links" == 1 ]] || fail 'El destino del updater heredado no tiene owner esperado o tiene hardlinks'
+  (( (8#$target_mode & 0022) == 0 && (8#$target_mode & 07000) == 0 && (8#$target_mode & 0100) != 0 )) || fail 'El destino del updater heredado tiene permisos inseguros'
+  parent_path="$(dirname -- "$path")"; root_boundary="$(cd -- "${ROOT_PREFIX:-/}" && pwd -P)"
+  while :; do
+    parent_uid="$(stat -c '%u' -- "$parent_path")"; parent_mode="$(stat -c '%a' -- "$parent_path")"
+    [[ "$parent_uid" == "$expected_uid" ]] && (( (8#$parent_mode & 0022) == 0 )) || fail 'Un directorio del symlink updater heredado es inseguro'
+    [[ "$parent_path" == "$root_boundary" ]] && break
+    [[ "$parent_path" != / ]] || fail 'No se pudo confinar el symlink updater al root prefix'
+    parent_path="$(dirname -- "$parent_path")"
+  done
+}
 assert_safe_managed_leaf() {
   local path="$1"
   if [[ "$path" == "$(root_path "$LEGACY_ADMIN_ALIAS_REL")" && -L "$path" ]]; then
     assert_safe_legacy_admin_alias "$path"
+  elif [[ "$path" == "$(root_path usr/local/sbin/miura-panel-update)" && -L "$path" ]]; then
+    assert_safe_legacy_update_alias "$path"
   elif [[ "$path" == "$(root_path usr/local/sbin/miura-panel-uninstall)" && -L "$path" ]]; then
     assert_safe_legacy_uninstall_alias "$path"
   else
@@ -453,9 +475,11 @@ for rel in \
   usr/local/sbin/sep-admin-fleet.py usr/local/sbin/miura-panel-fleet \
   usr/local/sbin/miura-panel-fleet-docker usr/local/sbin/spanish-empire-panel-fleet-receiver \
   usr/local/sbin/server-dashboard-docker-action.py usr/local/sbin/server-dashboard-docker-updates.py \
-  usr/local/sbin/miura-panel-update usr/local/sbin/spanish-empire-panel-update \
+  usr/local/sbin/spanish-empire-panel-update \
   var/backups/server-dashboard/latest \
   etc/systemd/system/server-dashboard-web.service \
+  etc/systemd/system/server-dashboard-collect.service \
+  etc/systemd/system/server-dashboard-collect.timer \
   etc/systemd/system/server-dashboard-collector.service \
   etc/systemd/system/server-dashboard-collector.timer \
   etc/systemd/system/server-dashboard-admin.service \
@@ -464,11 +488,25 @@ for rel in \
   'etc/systemd/system/server-dashboard-admin-update-trigger@.service'; do
   assert_safe_managed_leaf "$(root_path "$rel")"
 done
+if [[ -L "$(root_path usr/local/sbin/miura-panel-update)" ]]; then
+  assert_safe_legacy_update_alias "$(root_path usr/local/sbin/miura-panel-update)"
+else
+  assert_safe_managed_leaf "$(root_path usr/local/sbin/miura-panel-update)"
+fi
 assert_safe_managed_leaf "$(root_path usr/local/sbin/miura-panel-uninstall)"
 validate_existing_update_unit
+if ((UPGRADE)); then
+  [[ -f "$(root_path "$CONF_REL")" && -f "$(root_path "$WEB_REL/version.json")" ]] ||
+    fail 'No se encuentra una instalación completa; se cancela antes de cualquier cambio'
+  python3 "$SCRIPT_DIR/upgrade_state.py" check-network --root "${ROOT_PREFIX:-/}" ||
+    fail 'No se puede determinar la ACL previa con seguridad; la instalación no se ha modificado'
+fi
 LEGACY_UNINSTALL_ALIAS_PATH="$(root_path usr/local/sbin/miura-panel-uninstall)"
 LEGACY_UNINSTALL_ALIAS=0
 if [[ -L "$LEGACY_UNINSTALL_ALIAS_PATH" ]]; then LEGACY_UNINSTALL_ALIAS=1; fi
+LEGACY_UPDATE_ALIAS_PATH="$(root_path usr/local/sbin/miura-panel-update)"
+LEGACY_UPDATE_ALIAS=0
+if [[ -L "$LEGACY_UPDATE_ALIAS_PATH" ]]; then LEGACY_UPDATE_ALIAS=1; fi
 ADMIN_UNIT_PRESENT=0
 ADMIN_UNIT_MANAGED=0
 REMOVE_LEGACY_ADMIN_GROUP=0
@@ -518,17 +556,21 @@ if ((ADMIN_UNIT_PRESENT)); then
     (( (8#$existing_mode & 0022) == 0 )) || fail 'El drop-in existente permite escritura a grupo u otros'
   fi
 fi
-if [[ -z "$ROOT_PREFIX" ]] && ! getent group server-dashboard-prefs >/dev/null; then
+if [[ -z "$ROOT_PREFIX" ]] && ((ROLLBACK_REQUESTED == 0)) && ! getent group server-dashboard-prefs >/dev/null; then
   command -v groupadd >/dev/null || fail 'Falta groupadd para crear el grupo server-dashboard-prefs'
   groupadd --system server-dashboard-prefs || fail 'No se pudo crear el grupo server-dashboard-prefs'
   CREATED_PREFS_GROUP=1
 fi
-if [[ -z "$ROOT_PREFIX" ]] && ! getent group "$READ_GROUP" >/dev/null; then
+if [[ -z "$ROOT_PREFIX" ]] && ((ROLLBACK_REQUESTED == 0)) && ! getent group "$READ_GROUP" >/dev/null; then
   command -v groupadd >/dev/null || fail "Falta groupadd para crear el grupo $READ_GROUP"
   groupadd --system "$READ_GROUP" || fail "No se pudo crear el grupo $READ_GROUP"
   CREATED_READ_GROUP=1
 fi
-if [[ -z "$ROOT_PREFIX" ]]; then
+if ((ROLLBACK_REQUESTED)); then
+  READ_GID="$(getent group "$READ_GROUP" | cut -d: -f3 || true)"
+  if [[ -z "$READ_GID" ]]; then READ_GID="$(getent group www-data | cut -d: -f3 || true)"; fi
+  READ_GID="${READ_GID:--1}"
+elif [[ -z "$ROOT_PREFIX" ]]; then
   PREFS_GROUP_ENTRY="$(getent group server-dashboard-prefs)" || fail 'No se encuentra el grupo server-dashboard-prefs'
   PREFS_GROUP_MEMBERS="${PREFS_GROUP_ENTRY##*:}"
   [[ -z "$PREFS_GROUP_MEMBERS" ]] || fail 'El grupo server-dashboard-prefs debe ser exclusivo y no tener miembros añadidos'
@@ -811,6 +853,8 @@ if ((ROLLBACK_REQUESTED)); then
   ARCHIVE="$ROLLBACK/panel-backup.tar.gz"
   assert_safe_leaf "$ARCHIVE"
   [[ -f "$ARCHIVE" ]] || fail 'No existe una copia regular panel-backup.tar.gz'
+  python3 "$SCRIPT_DIR/upgrade_state.py" verify --backup "$ROLLBACK" --archive "$ARCHIVE" ||
+    fail 'El backup no tiene manifiesto íntegro o no permite restauración completa; no se modificó la instalación'
   python3 - "$ARCHIVE" "${ROOT_PREFIX:-/}" "${READ_GID:--1}" <<'PY'
 import os, pathlib, shutil, sys, tarfile, tempfile
 import grp
@@ -819,7 +863,10 @@ root = pathlib.Path(sys.argv[2]).resolve()
 read_gid = int(sys.argv[3])
 web_rel = pathlib.PurePosixPath('var/www/server-dashboard')
 managed = {
+    'etc/server-dashboard.conf',
     'etc/systemd/system/server-dashboard-web.service',
+    'etc/systemd/system/server-dashboard-collect.service',
+    'etc/systemd/system/server-dashboard-collect.timer',
     'etc/systemd/system/server-dashboard-collector.service',
     'etc/systemd/system/server-dashboard-collector.timer',
     'etc/systemd/system/server-dashboard-admin.service',
@@ -844,6 +891,8 @@ managed = {
     'usr/local/sbin/miura-panel-uninstall',
     'usr/local/sbin/uninstall-server-dashboard.sh',
 }
+data_roots = ('etc/spanish-empire-panel', 'var/lib/server-dashboard/preferences',
+              'var/lib/spanish-empire-panel-admin')
 with tempfile.TemporaryDirectory(prefix='miura-rollback-') as temp_name:
     stage = pathlib.Path(temp_name)
     with tarfile.open(archive, 'r:gz') as tar:
@@ -860,21 +909,27 @@ with tempfile.TemporaryDirectory(prefix='miura-rollback-') as temp_name:
                 raise SystemExit('Copia rechazada: ruta insegura')
             seen.add(name)
             in_web = p == web_rel or web_rel in p.parents
-            if not in_web and name not in managed:
+            in_state = any(name == rel or name.startswith(rel + '/') for rel in data_roots)
+            if not in_web and name not in managed and not in_state:
                 raise SystemExit('Copia rechazada: contiene una ruta ajena al panel')
             if m.issym():
-                if name != 'usr/local/sbin/miura-panel-uninstall' or m.linkname != 'uninstall-server-dashboard.sh':
+                allowed_links = {'usr/local/sbin/miura-panel-uninstall': 'uninstall-server-dashboard.sh',
+                                 'usr/local/sbin/miura-panel-update': 'spanish-empire-panel-update'}
+                if allowed_links.get(name) != m.linkname:
                     raise SystemExit('Copia rechazada: enlace no incluido en el alias legacy allowlist')
-                if pathlib.PurePosixPath(m.linkname).is_absolute() or pathlib.PurePosixPath(m.linkname).parts != ('uninstall-server-dashboard.sh',):
+                if pathlib.PurePosixPath(m.linkname).is_absolute() or pathlib.PurePosixPath(m.linkname).parts not in (('uninstall-server-dashboard.sh',), ('spanish-empire-panel-update',)):
                     raise SystemExit('Copia rechazada: destino de enlace inseguro')
             elif not (m.isdir() or m.isfile()):
                 raise SystemExit('Copia rechazada: no se admiten enlaces ni archivos especiales')
-            if m.mode & 0o7000:
+            if m.mode & 0o7000 and not (name == 'var/lib/server-dashboard/preferences' and m.isdir() and (m.mode & 0o7777) == 0o2770):
                 raise SystemExit('Copia rechazada: permisos especiales no permitidos')
         alias_entry = next((m for m in members if m.name == 'usr/local/sbin/miura-panel-uninstall'), None)
         if alias_entry is not None and alias_entry.issym():
             if 'usr/local/sbin/uninstall-server-dashboard.sh' not in seen:
                 raise SystemExit('Copia rechazada: falta el destino respaldado del alias legacy')
+        update_alias = next((m for m in members if m.name == 'usr/local/sbin/miura-panel-update'), None)
+        if update_alias is not None and update_alias.issym() and 'usr/local/sbin/spanish-empire-panel-update' not in seen:
+            raise SystemExit('Copia rechazada: falta el destino respaldado del updater heredado')
         # Manually extract regular files into a private temporary directory.
         for m in members:
             target = stage.joinpath(*pathlib.PurePosixPath(m.name).parts)
@@ -932,7 +987,9 @@ with tempfile.TemporaryDirectory(prefix='miura-rollback-') as temp_name:
         elif dest.is_dir(): shutil.rmtree(dest)
         src = stage.joinpath(*pathlib.PurePosixPath(rel).parts)
         if src.is_symlink():
-            if rel != 'usr/local/sbin/miura-panel-uninstall' or os.readlink(src) != 'uninstall-server-dashboard.sh':
+            allowed_links = {'usr/local/sbin/miura-panel-uninstall': 'uninstall-server-dashboard.sh',
+                             'usr/local/sbin/miura-panel-update': 'spanish-empire-panel-update'}
+            if allowed_links.get(rel) != os.readlink(src):
                 raise SystemExit('Rollback rechazado: symlink stage fuera del alias legacy allowlist')
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.symlink(os.readlink(src), dest)
@@ -998,6 +1055,69 @@ with tempfile.TemporaryDirectory(prefix='miura-rollback-') as temp_name:
         lines[service_index + 1:service_index + 1] = [f'{key}={value}' for key, value in required.items()]
         unit.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 PY
+  if [[ -n "$ROOT_PREFIX" ]]; then
+    python3 "$SCRIPT_DIR/upgrade_state.py" restore --root "$ROOT_PREFIX" --backup "$ROLLBACK" --archive "$ARCHIVE" --root-prefix ||
+      fail 'No se pudieron restaurar los datos persistentes desde el snapshot validado'
+  else
+    python3 "$SCRIPT_DIR/upgrade_state.py" restore --root / --backup "$ROLLBACK" --archive "$ARCHIVE" ||
+      fail 'No se pudieron restaurar los datos persistentes desde el snapshot validado'
+  fi
+  # The snapshot restore above restores legacy unit files and config metadata.
+  # Reapply only the required runtime hardening afterwards; doing it before
+  # restore would silently undo these protections on rollback.
+  python3 - "${ROOT_PREFIX:-/}" "${READ_GID:--1}" <<'PY'
+import os, pathlib, stat, sys, tempfile
+root=pathlib.Path(sys.argv[1]).resolve(strict=True)
+read_gid=int(sys.argv[2])
+def regular(path, label):
+    info=path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise SystemExit(f'Rollback hardening rechaza {label}: no es archivo regular exclusivo')
+    return info
+def atomic_update(path, content, info):
+    fd,tmp=tempfile.mkstemp(prefix='.'+path.name+'.rollback-hardening-',dir=path.parent)
+    try:
+        os.fchown(fd,info.st_uid,info.st_gid)
+        os.fchmod(fd,stat.S_IMODE(info.st_mode))
+        data=content.encode('utf-8'); offset=0
+        while offset<len(data): offset+=os.write(fd,data[offset:])
+        os.fsync(fd); os.close(fd); fd=-1
+        current=path.lstat()
+        if (current.st_dev,current.st_ino)!=(info.st_dev,info.st_ino):
+            raise SystemExit(f'Rollback hardening rechaza cambio concurrente: {path.name}')
+        os.replace(tmp,path)
+        dfd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+        try: os.fsync(dfd)
+        finally: os.close(dfd)
+    finally:
+        if fd>=0: os.close(fd)
+        try: os.unlink(tmp)
+        except FileNotFoundError: pass
+conf=root/'etc/server-dashboard.conf'
+if conf.exists() or conf.is_symlink():
+    regular(conf,'server-dashboard.conf')
+    if os.geteuid()==0 and read_gid>=0: os.chown(conf,0,read_gid)
+    conf.chmod(0o640)
+required_units={
+ 'etc/systemd/system/server-dashboard-web.service':{
+  'SupplementaryGroups':'server-dashboard-prefs server-dashboard-read',
+  'ProtectSystem':'strict','ProtectHome':'true',
+  'ReadWritePaths':'/var/lib/server-dashboard/preferences'},
+ 'etc/systemd/system/server-dashboard-collector.service':{
+  'NoNewPrivileges':'true','PrivateTmp':'true','ProtectSystem':'strict',
+  'ProtectHome':'true','ReadWritePaths':'/var/lib/server-dashboard /var/www/server-dashboard'},
+}
+for rel,required in required_units.items():
+    path=root.joinpath(*pathlib.PurePosixPath(rel).parts)
+    if not path.exists() and not path.is_symlink(): continue
+    info=regular(path,rel)
+    lines=path.read_text(encoding='utf-8').splitlines()
+    lines=[line for line in lines if line.split('=',1)[0] not in required]
+    try: service_index=lines.index('[Service]')
+    except ValueError: continue
+    lines[service_index+1:service_index+1]=[f'{key}={value}' for key,value in required.items()]
+    atomic_update(path,'\n'.join(lines)+'\n',info)
+PY
   if [[ -n "$ROOT_PREFIX" && -f "$ROLLBACK/restore-server-dashboard-group-membership" ]]; then
     python3 - "$ROOT_PREFIX" "$ADMIN_USER" <<'PY'
 import os,pathlib,stat,sys,tempfile
@@ -1036,41 +1156,12 @@ PY
   if [[ -z "$ROOT_PREFIX" && -f "$ROLLBACK/restore-server-dashboard-group-membership" ]]; then
     gpasswd -a "$ADMIN_USER" server-dashboard >/dev/null || fail "No se pudo restaurar la pertenencia heredada de $ADMIN_USER a server-dashboard"
   fi
-  if [[ -z "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
-    systemctl daemon-reload
-    systemctl restart server-dashboard-web.service
-    systemctl enable --now server-dashboard-collector.timer
-    if { [[ -f "$(root_path "$ADMIN_UNIT_REL")" ]] ||
-         [[ -f "$(root_path usr/lib/systemd/system/server-dashboard-admin.service)" ]] ||
-         [[ -f "$(root_path lib/systemd/system/server-dashboard-admin.service)" ]]; } &&
-       [[ -s /etc/spanish-empire-panel/admin.json &&
-          -s /etc/spanish-empire-panel/admin.crt && -s /etc/spanish-empire-panel/admin.key ]]; then
-      if [[ -f "$(root_path etc/systemd/system/server-dashboard-admin-update-trigger.socket)" ]]; then
-        systemctl enable server-dashboard-admin-update-trigger.socket
-        systemctl restart server-dashboard-admin-update-trigger.socket
-      fi
-      systemctl enable --now server-dashboard-admin.service
-      systemctl restart server-dashboard-admin.service
-    else
-      systemctl disable --now server-dashboard-admin-update-trigger.socket >/dev/null 2>&1 || true
-      systemctl disable --now server-dashboard-admin.service >/dev/null 2>&1 || true
-    fi
-  elif [[ -n "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
-    assert_safe_root_prefix_systemd_wants
-    systemctl --root="$ROOT_PREFIX" enable server-dashboard-web.service server-dashboard-collector.timer >/dev/null
-    if [[ -f "$(root_path etc/spanish-empire-panel/admin-enabled)" &&
-          -s "$(root_path etc/spanish-empire-panel/admin.json)" &&
-          -s "$(root_path etc/spanish-empire-panel/admin.crt)" &&
-          -s "$(root_path etc/spanish-empire-panel/admin.key)" &&
-          -f "$(root_path "$ADMIN_UNIT_REL")" ]]; then
-      systemctl --root="$ROOT_PREFIX" enable server-dashboard-admin.service >/dev/null
-      if [[ -f "$(root_path etc/systemd/system/server-dashboard-admin-update-trigger.socket)" ]]; then
-        systemctl --root="$ROOT_PREFIX" enable server-dashboard-admin-update-trigger.socket >/dev/null
-      fi
-    else
-      systemctl --root="$ROOT_PREFIX" disable server-dashboard-admin-update-trigger.socket >/dev/null 2>&1 || true
-      systemctl --root="$ROOT_PREFIX" disable server-dashboard-admin.service >/dev/null 2>&1 || true
-    fi
+  if [[ -n "$ROOT_PREFIX" ]]; then
+    python3 "$SCRIPT_DIR/upgrade_state.py" restore-unit-state --root "$ROOT_PREFIX" --backup "$ROLLBACK" --root-prefix ||
+      fail 'No se pudo restaurar el estado original de las unidades systemd del root prefix'
+  else
+    python3 "$SCRIPT_DIR/upgrade_state.py" restore-unit-state --root / --backup "$ROLLBACK" ||
+      fail 'No se pudo restaurar el estado original de las unidades systemd'
   fi
   printf 'Rollback completado desde %s\n' "$ROLLBACK"
   exit 0
@@ -1154,7 +1245,7 @@ PY
 
 FILES=(index.html admin.html admin-login.html admin-reset.html sep-logo.png version.json)
 for file in "${FILES[@]}"; do [[ -f "$SCRIPT_DIR/$file" ]] || fail "Falta archivo del panel: $file"; done
-PY_FILES=(collect.py live.py admin-web.py admin-setup.py admin-update-trigger.py admin-fleet.py fleet.py fleet-docker.py fleet-receiver.py docker-action.py docker-updates.py update.py miura-uninstall.py network_access.py)
+PY_FILES=(collect.py live.py admin-web.py admin-setup.py admin-update-trigger.py admin-fleet.py fleet.py fleet-docker.py fleet-receiver.py docker-action.py docker-updates.py update.py miura-uninstall.py network_access.py upgrade_state.py)
 for file in "${PY_FILES[@]}"; do [[ -f "$SCRIPT_DIR/$file" ]] || fail "Falta archivo de aplicación: $file"; done
 mkdir -p "$BACKUPS" "$WEB" "$BIN" "$STATE"
 ADMIN_STATE="$(root_path "$ADMIN_STATE_REL")"
@@ -1223,7 +1314,13 @@ fi
 # (including selected mode) is persistent and is never rewritten on upgrades.
 BACKUP_PATHS=(
   "${WEB_REL#/}"
+  etc/server-dashboard.conf
+  etc/spanish-empire-panel
+  var/lib/server-dashboard/preferences
+  var/lib/spanish-empire-panel-admin
   etc/systemd/system/server-dashboard-web.service
+  etc/systemd/system/server-dashboard-collect.service
+  etc/systemd/system/server-dashboard-collect.timer
   etc/systemd/system/server-dashboard-collector.service
   etc/systemd/system/server-dashboard-collector.timer
   etc/systemd/system/server-dashboard-admin.service
@@ -1255,6 +1352,15 @@ fi
 if ((LEGACY_UNINSTALL_ALIAS)); then
   BACKUP_PATHS+=(usr/local/sbin/uninstall-server-dashboard.sh)
 fi
+chmod 0700 "$BACKUP"
+if [[ -z "$ROOT_PREFIX" ]]; then chown root:root "$BACKUP"; fi
+if [[ -n "$ROOT_PREFIX" ]]; then
+  python3 "$SCRIPT_DIR/upgrade_state.py" capture --root "$ROOT_PREFIX" --backup "$BACKUP" --root-prefix ||
+    fail 'No se pudo capturar el estado privado necesario para rollback; instalación cancelada'
+else
+  python3 "$SCRIPT_DIR/upgrade_state.py" capture --root / --backup "$BACKUP" ||
+    fail 'No se pudo capturar el estado privado necesario para rollback; instalación cancelada'
+fi
 TAR_ARGS=(-czf "$BACKUP/panel-backup.tar.gz" -C "${ROOT_PREFIX:-/}" --ignore-failed-read "${BACKUP_PATHS[@]}")
 if [[ -n "$LEGACY_ADMIN_ALIAS_SNAPSHOT" ]]; then
   TAR_ARGS+=(-C "$BACKUP" '--transform=s|^\.miura-panel-admin-setup\.snapshot$|usr/local/sbin/miura-panel-admin-setup|' .miura-panel-admin-setup.snapshot)
@@ -1267,12 +1373,19 @@ if ! gzip -t "$BACKUP/panel-backup.tar.gz"; then
   rm -rf "$BACKUP"
   fail 'La copia previa no superó la verificación gzip; instalación cancelada'
 fi
+if ! python3 "$SCRIPT_DIR/upgrade_state.py" seal --backup "$BACKUP" --archive "$BACKUP/panel-backup.tar.gz"; then
+  rm -rf "$BACKUP"
+  fail 'El backup completo no superó la verificación de integridad; instalación cancelada'
+fi
 if ! python3 - "$BACKUP/panel-backup.tar.gz" <<'PY'
 import pathlib, sys, tarfile
 archive = pathlib.Path(sys.argv[1])
 web = pathlib.PurePosixPath('var/www/server-dashboard')
 managed = {
+    'etc/server-dashboard.conf',
     'etc/systemd/system/server-dashboard-web.service',
+    'etc/systemd/system/server-dashboard-collect.service',
+    'etc/systemd/system/server-dashboard-collect.timer',
     'etc/systemd/system/server-dashboard-collector.service',
     'etc/systemd/system/server-dashboard-collector.timer',
     'etc/systemd/system/server-dashboard-admin.service',
@@ -1290,6 +1403,8 @@ managed = {
     'usr/local/sbin/server-dashboard-admin-update-trigger', 'usr/local/sbin/miura-panel-uninstall',
     'usr/local/sbin/uninstall-server-dashboard.sh',
 }
+data_roots = ('etc/spanish-empire-panel', 'var/lib/server-dashboard/preferences',
+              'var/lib/spanish-empire-panel-admin')
 with tarfile.open(archive, 'r:gz') as tar:
     members = tar.getmembers()
     if len(members) > 10000 or sum(max(0, m.size) for m in members) > 512 * 1024 * 1024:
@@ -1302,15 +1417,18 @@ with tarfile.open(archive, 'r:gz') as tar:
         if path.is_absolute() or '..' in path.parts or name in seen or not name or '\\' in member.name:
             raise SystemExit('Copia generada contiene una ruta insegura o duplicada')
         seen.add(name)
-        if path != web and web not in path.parents and name not in managed:
+        in_state = any(name == rel or name.startswith(rel + '/') for rel in data_roots)
+        if path != web and web not in path.parents and name not in managed and not in_state:
             raise SystemExit('Copia generada contiene una ruta fuera del allowlist')
         if member.issym():
-            if name != 'usr/local/sbin/miura-panel-uninstall' or member.linkname != 'uninstall-server-dashboard.sh':
+            allowed_links = {'usr/local/sbin/miura-panel-uninstall': 'uninstall-server-dashboard.sh',
+                             'usr/local/sbin/miura-panel-update': 'spanish-empire-panel-update'}
+            if allowed_links.get(name) != member.linkname:
                 raise SystemExit('Copia generada contiene un enlace no permitido')
-            has_uninstall_alias = True
+            if name == 'usr/local/sbin/miura-panel-uninstall': has_uninstall_alias = True
         elif not (member.isdir() or member.isfile()):
             raise SystemExit('Copia generada contiene un tipo de archivo no permitido')
-        if member.mode & 0o7000:
+        if member.mode & 0o7000 and not (name == 'var/lib/server-dashboard/preferences' and member.isdir() and (member.mode & 0o7777) == 0o2770):
             raise SystemExit('Copia generada contiene permisos especiales')
         if member.isfile():
             stream = tar.extractfile(member)
@@ -1318,6 +1436,9 @@ with tarfile.open(archive, 'r:gz') as tar:
             while stream.read(1024 * 1024): pass
     if has_uninstall_alias and 'usr/local/sbin/uninstall-server-dashboard.sh' not in seen:
         raise SystemExit('Copia generada no incluye el destino del alias heredado')
+    update_alias = next((member for member in members if member.name == 'usr/local/sbin/miura-panel-update'), None)
+    if update_alias is not None and update_alias.issym() and 'usr/local/sbin/spanish-empire-panel-update' not in seen:
+        raise SystemExit('Copia generada no incluye el destino del updater heredado')
 PY
 then
   rm -rf "$BACKUP"
@@ -1477,11 +1598,13 @@ declare -A ALIASES=(
 )
 for src in "${!ALIASES[@]}"; do
   [[ -f "$SCRIPT_DIR/$src" ]] || continue
-  if [[ "$src" == admin-setup.py && -n "$LEGACY_ADMIN_ALIAS_SNAPSHOT" ]]; then
+  if [[ "$src" == update.py && $LEGACY_UPDATE_ALIAS -eq 1 ]]; then
+    : # Keep the exact, preflight-validated link; the target is replaced below.
+  elif [[ "$src" == admin-setup.py && -n "$LEGACY_ADMIN_ALIAS_SNAPSHOT" ]]; then
     # Keep the documented legacy link and update its referent; both the
     # Miura and Spanish command names remain aliases to the same new program.
     install -m 0750 "$SCRIPT_DIR/$src" "$(root_path "$LEGACY_ADMIN_TARGET_REL")"
-  elif [[ "$src" == live.py || "$src" == admin-web.py || "$src" == admin-fleet.py ]] &&
+  elif [[ "$src" == live.py || "$src" == admin-web.py || "$src" == admin-fleet.py || "$src" == update.py ]] &&
        (( EUID == 0 )) && [[ -n "$READ_GID" ]]; then
     install -o root -g "$READ_GID" -m 0750 "$SCRIPT_DIR/$src" "$BIN/${ALIASES[$src]}"
   else
@@ -1490,7 +1613,11 @@ for src in "${!ALIASES[@]}"; do
 done
 # Keep the historical name for systemd units shipped by older releases.
 if [[ -f "$SCRIPT_DIR/update.py" ]]; then
-  install -m 0750 "$SCRIPT_DIR/update.py" "$BIN/spanish-empire-panel-update"
+  if (( EUID == 0 )) && [[ -n "$READ_GID" ]]; then
+    install -o root -g "$READ_GID" -m 0750 "$SCRIPT_DIR/update.py" "$BIN/spanish-empire-panel-update"
+  else
+    install -m 0750 "$SCRIPT_DIR/update.py" "$BIN/spanish-empire-panel-update"
+  fi
 fi
 
 if [[ ! -f "$CONF" ]]; then
@@ -1759,6 +1886,9 @@ fi
 
 if [[ -z "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
   systemctl daemon-reload
+  if ((UPGRADE)); then
+    python3 "$SCRIPT_DIR/upgrade_state.py" transition-units --root / || fail 'No se pudieron retirar las unidades collector heredadas'
+  fi
   systemctl enable --now server-dashboard-web.service server-dashboard-collector.timer
   systemctl restart server-dashboard-web.service
   if [[ -f /etc/spanish-empire-panel/admin-enabled && -s /etc/spanish-empire-panel/admin.json &&
@@ -1775,6 +1905,9 @@ elif [[ -n "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
   # --root edits only the isolated filesystem's boot wants links; it never
   # contacts or changes the host system manager.
   assert_safe_root_prefix_systemd_wants
+  if ((UPGRADE)); then
+    python3 "$SCRIPT_DIR/upgrade_state.py" transition-units --root "$ROOT_PREFIX" --root-prefix || fail 'No se pudieron retirar las unidades collector heredadas'
+  fi
   systemctl --root="$ROOT_PREFIX" enable server-dashboard-web.service server-dashboard-collector.timer >/dev/null
   if [[ -f "$(root_path etc/spanish-empire-panel/admin-enabled)" &&
         -s "$(root_path etc/spanish-empire-panel/admin.json)" &&

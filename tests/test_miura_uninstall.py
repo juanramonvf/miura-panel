@@ -30,9 +30,13 @@ class UninstallSafetyTests(unittest.TestCase):
     def test_rollback_rebinds_the_admin_trigger_socket_after_daemon_reload(self):
         installer = (ROOT / "install-spanish-empire-panel.sh").read_text()
         block = installer.split("if ((ROLLBACK_REQUESTED)); then", 1)[1].split("printf 'Rollback completado", 1)[0]
-        self.assertIn("systemctl restart server-dashboard-admin-update-trigger.socket", block)
-        self.assertIn("systemctl disable --now server-dashboard-admin-update-trigger.socket", block)
-        self.assertIn('"$(root_path etc/systemd/system/server-dashboard-admin-update-trigger.socket)"', block)
+        self.assertIn('upgrade_state.py" restore-unit-state', block)
+        helper = (ROOT / "upgrade_state.py").read_text(encoding="utf-8")
+        self.assertIn('"server-dashboard-admin-update-trigger.socket"', helper)
+        self.assertIn('"server-dashboard-collect.timer"', helper)
+        self.assertIn('"server-dashboard-collector.timer"', helper)
+        self.assertIn('_systemctl(None, action, unit)', helper)
+        self.assertIn('_systemctl(None, "disable", "--now", unit)', helper)
 
     def test_upgrade_backup_includes_all_local_update_trigger_files(self):
         installer = (ROOT / "install-spanish-empire-panel.sh").read_text()

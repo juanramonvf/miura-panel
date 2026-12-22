@@ -358,6 +358,12 @@ class WebServicePermissionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="miura-admin-unit-dropin-") as temp:
             prefix = pathlib.Path(temp) / "root"
             self.run_installer(OLD_INSTALLER, prefix, "--demo")
+            conf = prefix / CONF_REL
+            # The published installer assigns this file to root:www-data on
+            # a real install. Root-prefix mode intentionally does not chown
+            # host-owned fixtures, so model that historical state explicitly.
+            os.chown(conf, 0, grp.getgrnam("www-data").gr_gid)
+            conf.chmod(0o640)
             admin_unit = prefix / ADMIN_UNIT_REL
             admin_unit.parent.mkdir(parents=True, exist_ok=True)
             original = (
@@ -420,100 +426,100 @@ class WebServicePermissionTests(unittest.TestCase):
 
     @unittest.skipUnless(ROOT_PERMISSION_TESTS and setpriv_available(),
                          "requiere UID 0 y grupos del servicio para reproducir permisos heredados")
-    def test_upgrade_from_v1034_and_v1036_repairs_modes_and_preserves_prefs(self):
+    def test_upgrade_from_published_v1036_repairs_modes_and_preserves_prefs(self):
         if not OLD_INSTALLER.is_file():
             self.skipTest("no está disponible el instalador previo v1.0.36")
         server_gid = legacy_group_gid()
         www = pwd.getpwnam("www-data")
         prefs_gid = named_prefs_gid() or grp.getgrnam("www-data").gr_gid
-        for old_version in ("1.0.34", "1.0.36"):
-            with self.subTest(old_version=old_version), tempfile.TemporaryDirectory(
-                    prefix=f"miura-web-upgrade-{old_version}-") as temp:
-                os.chown(temp, www.pw_uid, www.pw_gid)
-                os.chmod(temp, 0o100)
-                prefix = pathlib.Path(temp) / "root"
-                self.run_installer(OLD_INSTALLER, prefix, "--demo")
-                (prefix / WEB_REL / "version.json").write_text(
-                    json.dumps({"version": old_version}) + "\n", encoding="utf-8")
-                conf = prefix / CONF_REL
-                conf.write_text(
-                    "DASHBOARD_MODE=demo\n"
-                    "DASHBOARD_BIND_IP=127.0.0.1\n"
-                    "DASHBOARD_PORT=8891\n"
-                    "DASHBOARD_TITLE=Persist this title\n",
-                    encoding="utf-8",
-                )
-                live = prefix / LIVE_REL
-                live.chmod(0o750)  # reproduce the v1.0.36 root:root regression
-                prefs = prefix / PREF_REL
-                prefs.mkdir(parents=True, exist_ok=True)
-                prefs.chmod(0o770)
-                os.chown(prefs, 0, server_gid)
-                old_ui = prefs / "ui.json"
-                old_ui.write_text(
-                    '{"servers":[{"host":"192.0.2.8","port":8766,'
-                    '"label":"Stored before upgrade","secure":false,"primary":false}],'
-                    '"disk_aliases":{}}\n',
-                    encoding="utf-8",
-                )
-                old_ui.chmod(0o660)
-                os.chown(old_ui, 0, server_gid)
-
-                self.run_installer(INSTALLER, prefix, "--upgrade")
-                self.assert_service_contract(prefix)
-                if named_prefs_gid() is None:
-                    # Root-prefix mode must not add a host group. Simulate the
-                    # resolved supplemental GID solely inside this fixture.
-                    os.chown(prefix / STATE_REL, 0, prefs_gid)
-                    os.chown(prefs, 0, prefs_gid)
-                    os.chown(old_ui, 0, prefs_gid)
-                for parent in (prefix, prefix / "var", prefix / "var/lib"):
-                    if parent.exists() and parent.is_dir():
-                        parent.chmod(0o755)
-                self.assertIn("DASHBOARD_MODE=demo", conf.read_text(encoding="utf-8"))
-                self.assertIn("DASHBOARD_TITLE=Persist this title", conf.read_text(encoding="utf-8"))
-                self.assertEqual(json.loads((prefix / WEB_REL / "version.json").read_text())["version"], VERSION)
-                self.assertEqual(json.loads(old_ui.read_text())["servers"][0]["label"], "Stored before upgrade")
-                read_as_service = subprocess.run(
-                    [shutil.which("setpriv"),
-                     f"--reuid={pwd.getpwnam('www-data').pw_uid}",
-                     f"--regid={grp.getgrnam('www-data').gr_gid}",
-                     f"--groups={prefs_gid},{read_group_gid()}",
-                     sys.executable, "-c",
-                     "from pathlib import Path; print(Path(__import__('sys').argv[1]).read_text())",
-                     str(old_ui)],
-                    capture_output=True, text=True, timeout=5, check=False,
-                )
-                self.assertEqual(read_as_service.returncode, 0, read_as_service.stderr)
-                self.assertIn("Stored before upgrade", read_as_service.stdout)
-                self.run_installer(INSTALLER, prefix, "--rollback")
-                self.assert_service_contract(prefix)
-                self.assertEqual(json.loads((prefix / WEB_REL / "version.json").read_text())["version"], old_version)
-                os.chown(temp, pwd.getpwnam("nobody").pw_uid, read_group_gid())
-                os.chmod(temp, 0o700)
-                os.chown(prefix, 0, read_group_gid())
-                prefix.chmod(0o710)
-                for rel in ("etc", "var", "var/www", "usr", "usr/local", "usr/local/sbin"):
-                    parent = prefix / rel
-                    if parent.exists(): parent.chmod(0o755)
-                readable_after_rollback = [
-                    prefix / CONF_REL, prefix / WEB_REL / "index.html",
-                    prefix / LIVE_REL,
-                    prefix / "usr/local/sbin/server-dashboard-admin.py",
-                    prefix / "usr/local/sbin/sep-admin-fleet.py",
-                ]
-                nobody = pwd.getpwnam("nobody")
-                nogroup = grp.getgrnam("nogroup")
-                read_after_rollback = subprocess.run(
-                    [shutil.which("setpriv"), f"--reuid={nobody.pw_uid}",
-                     f"--regid={nogroup.gr_gid}",
-                     f"--groups={read_group_gid()}", sys.executable, "-c",
-                     "from pathlib import Path; import sys; [Path(p).read_bytes() for p in sys.argv[1:]]",
-                     *map(str, readable_after_rollback)],
-                    capture_output=True, text=True, timeout=10, check=False,
-                )
-                self.assertEqual(read_after_rollback.returncode, 0,
-                                 read_after_rollback.stderr)
+        old_version = "1.0.36"
+        with tempfile.TemporaryDirectory(prefix="miura-web-upgrade-1.0.36-") as temp:
+            os.chown(temp, www.pw_uid, www.pw_gid)
+            os.chmod(temp, 0o100)
+            prefix = pathlib.Path(temp) / "root"
+            self.run_installer(OLD_INSTALLER, prefix, "--demo")
+            self.assertEqual(json.loads((prefix / WEB_REL / "version.json").read_text())["version"], old_version)
+            conf = prefix / CONF_REL
+            conf.write_text(
+                "DASHBOARD_MODE=demo\n"
+                "DASHBOARD_BIND_IP=127.0.0.1\n"
+                "DASHBOARD_PORT=8891\n"
+                "DASHBOARD_TITLE=Persist this title\n",
+                encoding="utf-8",
+            )
+            # Match the published install's normal-host config ownership.
+            os.chown(conf, 0, grp.getgrnam("www-data").gr_gid)
+            conf.chmod(0o640)
+            live = prefix / LIVE_REL
+            live.chmod(0o750)  # reproduce the v1.0.36 root:root regression
+            prefs = prefix / PREF_REL
+            prefs.mkdir(parents=True, exist_ok=True)
+            prefs.chmod(0o770)
+            os.chown(prefs, 0, server_gid)
+            old_ui = prefs / "ui.json"
+            old_ui.write_text(
+                '{"servers":[{"host":"192.0.2.8","port":8766,'
+                '"label":"Stored before upgrade","secure":false,"primary":false}],'
+                '"disk_aliases":{}}\n',
+                encoding="utf-8",
+            )
+            old_ui.chmod(0o660)
+            os.chown(old_ui, 0, server_gid)
+            self.run_installer(INSTALLER, prefix, "--upgrade")
+            self.assert_service_contract(prefix)
+            if named_prefs_gid() is None:
+                # Root-prefix mode must not add a host group. Simulate the
+                # resolved supplemental GID solely inside this fixture.
+                os.chown(prefix / STATE_REL, 0, prefs_gid)
+                os.chown(prefs, 0, prefs_gid)
+                os.chown(old_ui, 0, prefs_gid)
+            for parent in (prefix, prefix / "var", prefix / "var/lib"):
+                if parent.exists() and parent.is_dir():
+                    parent.chmod(0o755)
+            self.assertIn("DASHBOARD_MODE=demo", conf.read_text(encoding="utf-8"))
+            self.assertIn("DASHBOARD_TITLE=Persist this title", conf.read_text(encoding="utf-8"))
+            self.assertEqual(json.loads((prefix / WEB_REL / "version.json").read_text())["version"], VERSION)
+            self.assertEqual(json.loads(old_ui.read_text())["servers"][0]["label"], "Stored before upgrade")
+            read_as_service = subprocess.run(
+                [shutil.which("setpriv"),
+                 f"--reuid={pwd.getpwnam('www-data').pw_uid}",
+                 f"--regid={grp.getgrnam('www-data').gr_gid}",
+                 f"--groups={prefs_gid},{read_group_gid()}",
+                 sys.executable, "-c",
+                 "from pathlib import Path; print(Path(__import__('sys').argv[1]).read_text())",
+                 str(old_ui)],
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+            self.assertEqual(read_as_service.returncode, 0, read_as_service.stderr)
+            self.assertIn("Stored before upgrade", read_as_service.stdout)
+            self.run_installer(INSTALLER, prefix, "--rollback")
+            self.assert_service_contract(prefix)
+            self.assertEqual(json.loads((prefix / WEB_REL / "version.json").read_text())["version"], old_version)
+            self.assertEqual(json.loads(old_ui.read_text())["servers"][0]["label"], "Stored before upgrade")
+            os.chown(temp, pwd.getpwnam("nobody").pw_uid, read_group_gid())
+            os.chmod(temp, 0o700)
+            os.chown(prefix, 0, read_group_gid())
+            prefix.chmod(0o710)
+            for rel in ("etc", "var", "var/www", "usr", "usr/local", "usr/local/sbin"):
+                parent = prefix / rel
+                if parent.exists(): parent.chmod(0o755)
+            readable_after_rollback = [
+                prefix / CONF_REL, prefix / WEB_REL / "index.html",
+                prefix / LIVE_REL,
+                prefix / "usr/local/sbin/server-dashboard-admin.py",
+                prefix / "usr/local/sbin/sep-admin-fleet.py",
+            ]
+            nobody = pwd.getpwnam("nobody")
+            nogroup = grp.getgrnam("nogroup")
+            read_after_rollback = subprocess.run(
+                [shutil.which("setpriv"), f"--reuid={nobody.pw_uid}",
+                 f"--regid={nogroup.gr_gid}",
+                 f"--groups={read_group_gid()}", sys.executable, "-c",
+                 "from pathlib import Path; import sys; [Path(p).read_bytes() for p in sys.argv[1:]]",
+                 *map(str, readable_after_rollback)],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertEqual(read_after_rollback.returncode, 0, read_after_rollback.stderr)
 
     @unittest.skipUnless(ROOT_PERMISSION_TESTS and setpriv_available(),
                          "requiere UID 0, setpriv y grupos del servicio para ejecutar como www-data")
