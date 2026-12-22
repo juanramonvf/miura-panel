@@ -2,6 +2,8 @@
 
 Miura Panel presenta información del sistema mediante HTTP de solo lectura y permite configurar el acceso administrativo mediante HTTPS autenticado.
 
+> **Desarrollo v1.0.50 (no publicada):** corrige regresiones de actualización detectadas al desplegar v1.0.49 (unidad systemd plantilla, grupo `sep-fleet` del receptor de flota y ruta del actualizador de flota). No hay release ni manifiesto estable para esta versión.
+
 ## v1.0.49
 
 Refuerza la validación del instalador, las actualizaciones y el rollback, preservando la configuración y el estado de servicios/timers. La actualización y comprobación manual requieren HTTPS con sesión administradora; el panel observa progreso/reconexión y evita recargas completas.

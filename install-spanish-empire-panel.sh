@@ -1596,6 +1596,11 @@ declare -A ALIASES=(
   [admin-update-trigger.py]=server-dashboard-admin-update-trigger
   [miura-uninstall.py]=miura-panel-uninstall
 )
+FLEET_GID=''
+if (( EUID == 0 )); then
+  FLEET_GID="$(getent group sep-fleet 2>/dev/null | cut -d: -f3 || true)"
+  [[ "$FLEET_GID" =~ ^[0-9]+$ ]] || FLEET_GID=''
+fi
 for src in "${!ALIASES[@]}"; do
   [[ -f "$SCRIPT_DIR/$src" ]] || continue
   if [[ "$src" == update.py && $LEGACY_UPDATE_ALIAS -eq 1 ]]; then
@@ -1604,6 +1609,10 @@ for src in "${!ALIASES[@]}"; do
     # Keep the documented legacy link and update its referent; both the
     # Miura and Spanish command names remain aliases to the same new program.
     install -m 0750 "$SCRIPT_DIR/$src" "$(root_path "$LEGACY_ADMIN_TARGET_REL")"
+  elif [[ "$src" == fleet-receiver.py && -n "$FLEET_GID" ]]; then
+    # The restricted SSH account executes this regular helper. Keep its own
+    # group so an upgrade does not leave root:root 0750 and break fleet check.
+    install -o root -g "$FLEET_GID" -m 0750 "$SCRIPT_DIR/$src" "$BIN/${ALIASES[$src]}"
   elif [[ "$src" == live.py || "$src" == admin-web.py || "$src" == admin-fleet.py || "$src" == update.py ]] &&
        (( EUID == 0 )) && [[ -n "$READ_GID" ]]; then
     install -o root -g "$READ_GID" -m 0750 "$SCRIPT_DIR/$src" "$BIN/${ALIASES[$src]}"

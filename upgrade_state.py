@@ -298,10 +298,10 @@ def _unit_snapshot(root: pathlib.Path, root_prefix: bool) -> dict[str, dict[str,
             enabled = "enabled" if links else "disabled"
             active = None
         else:
+            is_template = "@" in unit
             enabled_text, enabled_status = _systemctl(None, "is-enabled", unit)
-            active_text, active_status = _systemctl(None, "is-active", unit)
+            active_text = ""
             enabled = enabled_text.splitlines()[0].strip().lower() if enabled_text else "not-found"
-            active = active_text.splitlines()[0].strip().lower() if active_text else "unknown"
             known_enabled = {"enabled", "enabled-runtime", "linked", "linked-runtime", "disabled", "static", "indirect", "generated", "transient", "alias", "masked", "masked-runtime", "not-found"}
             known_active = {"active", "reloading", "inactive", "failed", "activating", "deactivating", "maintenance", "refreshing", "unknown", "not-found"}
             if enabled not in known_enabled:
@@ -311,11 +311,19 @@ def _unit_snapshot(root: pathlib.Path, root_prefix: bool) -> dict[str, dict[str,
                     raise UnsafeStatePath(f"no se pudo determinar el estado enabled de {unit}: {enabled_text}")
             if enabled == "not-found":
                 active = "not-found"
-            elif active not in known_active:
-                if "not found" in active_text.lower() or "could not be found" in active_text.lower():
-                    active = "not-found"
-                else:
-                    raise UnsafeStatePath(f"no se pudo determinar el estado active de {unit}: {active_text}")
+            elif is_template:
+                # systemd refuses is-active on a template name such as
+                # foo@.service; only its instances can be active.  Snapshotting
+                # the template as inactive avoids calling that invalid query.
+                active = "inactive"
+            else:
+                active_text, active_status = _systemctl(None, "is-active", unit)
+                active = active_text.splitlines()[0].strip().lower() if active_text else "unknown"
+                if active not in known_active:
+                    if "not found" in active_text.lower() or "could not be found" in active_text.lower():
+                        active = "not-found"
+                    else:
+                        raise UnsafeStatePath(f"no se pudo determinar el estado active de {unit}: {active_text}")
             if enabled in ("masked", "masked-runtime"):
                 raise UnsafeStatePath(f"unidad enmascarada; no se puede snapshotear sin alterar la política: {unit}")
         result[unit] = {"enabled": enabled, "active": active}
@@ -609,6 +617,10 @@ def restore_unit_states(root: os.PathLike[str] | str, backup: os.PathLike[str] |
         return
     _systemctl(None, "daemon-reload")
     for unit in MANAGED_UNITS:
+        if "@" in unit:
+            # Template names cannot be passed to enable/disable/start/stop.
+            # Their definitions were already restored and daemon-reloaded.
+            continue
         state = units[unit]
         enabled = state.get("enabled")
         active = state.get("active")
