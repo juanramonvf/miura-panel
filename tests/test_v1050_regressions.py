@@ -30,8 +30,18 @@ class TemplateUnitStateTests(unittest.TestCase):
                 return ("LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive\n", 0)
             return ("", 0)
 
+        original_candidates = state._unit_file_candidates
+
+        def candidates(root, unit):
+            if unit == TEMPLATE_UNIT:
+                return [pathlib.Path(temp) / "template-unit.service"]
+            return original_candidates(root, unit)
+
         with tempfile.TemporaryDirectory(prefix="miura-template-unit-") as temp, \
+                patch.object(state, "_unit_file_candidates", side_effect=candidates), \
                 patch.object(state, "_systemctl", side_effect=fake_systemctl):
+            (pathlib.Path(temp) / "template-unit.service").write_text("[Unit]\nDescription=fixture\n",
+                                                                      encoding="utf-8")
             units = state._unit_snapshot(pathlib.Path(temp), root_prefix=False)
         self.assertEqual(units[TEMPLATE_UNIT], {"enabled": "static", "active": "inactive", "optional": True})
         self.assertFalse(any(call[0] == "is-active" for call in calls))
