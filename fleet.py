@@ -13,6 +13,7 @@ import os
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -174,7 +175,7 @@ def allow(pub):
     os.chown(ssh_dir, account.pw_uid, account.pw_gid)
     os.chmod(ssh_dir, 0o700)
     authorized = ssh_dir / 'authorized_keys'
-    if authorized.exists() and authorized.is_symlink():
+    if authorized.is_symlink():
         die('authorized_keys es enlace simbólico; no se modifica.')
     line = f'restrict,command="{RECEIVER}" {key} sep-fleet\n'
     old = authorized.read_text() if authorized.exists() else ''
@@ -190,17 +191,32 @@ def allow(pub):
         'sep-fleet ALL=(root) NOPASSWD: '
         f'{UPDATER} --fleet-apply, {UPDATER} --check\n'
     )
-    with tempfile.NamedTemporaryFile(mode='w', prefix='sep-sudo-', delete=False) as f:
-        f.write(sudoers_content)
-        path = f.name
+    if SUDOERS.is_symlink():
+        die('El archivo sudoers de flota es un enlace simbólico; no se modifica.')
+    if SUDOERS.exists():
+        info = SUDOERS.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1:
+            die('El archivo sudoers de flota no es un archivo regular root exclusivo.')
+    parent_info = SUDOERS.parent.lstat()
+    if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != 0 or parent_info.st_mode & 0o022:
+        die('Directorio sudoers.d inseguro; no se modifica.')
+    fd, path = tempfile.mkstemp(prefix='.sep-sudoers-', dir=SUDOERS.parent)
     try:
-        os.chmod(path, 0o440)
+        os.fchown(fd, 0, 0)
+        os.fchmod(fd, 0o440)
+        with os.fdopen(fd, 'w') as f:
+            fd = -1
+            f.write(sudoers_content)
+            f.flush()
+            os.fsync(f.fileno())
         subprocess.run(['visudo', '-cf', path], check=True, stdout=subprocess.DEVNULL)
-        shutil.copyfile(path, SUDOERS)
-        os.chown(SUDOERS, 0, 0)
-        os.chmod(SUDOERS, 0o440)
+        os.replace(path, SUDOERS)
+        path = None
     finally:
-        Path(path).unlink(missing_ok=True)
+        if fd >= 0:
+            os.close(fd)
+        if path is not None:
+            Path(path).unlink(missing_ok=True)
     print('Clave autorizada exclusivamente para comprobar/actualizar SEP mediante SSH.')
     print('No se ha abierto ningún puerto ni modificado el resto de SSH.')
 

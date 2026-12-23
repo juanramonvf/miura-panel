@@ -2,6 +2,8 @@
 """Fail-closed network preflight and sealed rollback snapshots for Miura Panel."""
 from __future__ import annotations
 
+import base64
+import errno
 import hashlib
 import ipaddress
 import json
@@ -35,6 +37,12 @@ MANAGED_UNITS = (
     "server-dashboard-admin-update-trigger.socket",
     "server-dashboard-admin-update-trigger@.service",
 )
+REQUIRED_UNITS = (
+    "server-dashboard-web.service",
+    "server-dashboard-collector.service",
+    "server-dashboard-collector.timer",
+)
+OPTIONAL_UNITS = tuple(unit for unit in MANAGED_UNITS if unit not in REQUIRED_UNITS)
 UNIT_PATHS = tuple(f"etc/systemd/system/{unit}" for unit in MANAGED_UNITS)
 BACKUP_PATHS = PERSISTENT_PATHS + UNIT_PATHS + (
     "var/www/server-dashboard",
@@ -54,6 +62,26 @@ BACKUP_PATHS = PERSISTENT_PATHS + UNIT_PATHS + (
     "usr/local/sbin/server-dashboard-admin-update-trigger",
     "usr/local/sbin/miura-panel-uninstall",
     "usr/local/sbin/uninstall-server-dashboard.sh",
+)
+CONDITIONAL_CAPTURE_PATHS = {
+    "usr/local/sbin/spanish-empire-panel-admin-setup",
+    "usr/local/sbin/uninstall-server-dashboard.sh",
+}
+KNOWN_ENABLED = frozenset({
+    "enabled", "enabled-runtime", "linked", "linked-runtime", "disabled",
+    "static", "indirect", "generated", "transient", "alias", "masked",
+    "masked-runtime", "not-found",
+})
+KNOWN_ACTIVE = frozenset({
+    "active", "reloading", "inactive", "failed", "activating", "deactivating",
+    "maintenance", "refreshing", "unknown", "not-found",
+})
+UNIT_SEARCH_DIRS = (
+    "etc/systemd/system",
+    "run/systemd/system",
+    "usr/local/lib/systemd/system",
+    "usr/lib/systemd/system",
+    "lib/systemd/system",
 )
 AUTHORIZED_V4 = tuple(map(ipaddress.ip_network, (
     "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
@@ -93,6 +121,7 @@ def _rooted(root: pathlib.Path, rel: str) -> pathlib.Path:
             continue
         if stat.S_ISLNK(info.st_mode):
             allowed_aliases = {
+                "usr/local/sbin/miura-panel-admin-setup": "spanish-empire-panel-admin-setup",
                 "usr/local/sbin/miura-panel-update": "spanish-empire-panel-update",
                 "usr/local/sbin/miura-panel-uninstall": "uninstall-server-dashboard.sh",
             }
@@ -211,6 +240,53 @@ def _hash_file(path: pathlib.Path) -> str:
     return digest.hexdigest()
 
 
+def _read_xattrs(path: pathlib.Path) -> list[list[str]]:
+    """Read extended attributes (including POSIX ACLs) without following links."""
+    try:
+        names = os.listxattr(path, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno in (errno.ENOTSUP, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP)):
+            return []
+        raise UnsafeStatePath(f"no se pudieron leer atributos extendidos: {path.name}") from exc
+    if not names:
+        return []
+    attrs: list[list[str]] = []
+    for name in sorted(names):
+        try:
+            value = os.getxattr(path, name, follow_symlinks=False)
+        except OSError as exc:
+            if exc.errno == errno.ENODATA:
+                continue
+            raise UnsafeStatePath(f"no se pudo leer un atributo extendido de {path.name}") from exc
+        attrs.append([name, base64.b64encode(value).decode("ascii")])
+    return attrs
+
+
+def _capture_paths(root: pathlib.Path) -> tuple[str, ...]:
+    """Paths present in the installer backup whose metadata must be preserved.
+
+    The legacy admin-setup and uninstall targets are only backed up by the
+    installer when the corresponding documented alias exists.  Capturing
+    unrelated files with those names would make sealing fail closed.
+    """
+    selected = set(BACKUP_PATHS) - CONDITIONAL_CAPTURE_PATHS
+    admin_alias = _rooted(root, "usr/local/sbin/miura-panel-admin-setup")
+    try:
+        if stat.S_ISLNK(admin_alias.lstat().st_mode):
+            if os.readlink(admin_alias) != "spanish-empire-panel-admin-setup":
+                raise UnsafeStatePath("alias heredado de administración con destino no permitido")
+            selected.add("usr/local/sbin/spanish-empire-panel-admin-setup")
+    except FileNotFoundError:
+        pass
+    uninstall_alias = _rooted(root, "usr/local/sbin/miura-panel-uninstall")
+    try:
+        if stat.S_ISLNK(uninstall_alias.lstat().st_mode):
+            selected.add("usr/local/sbin/uninstall-server-dashboard.sh")
+    except FileNotFoundError:
+        pass
+    return tuple(path for path in BACKUP_PATHS if path in selected)
+
+
 def _tree_records(root: pathlib.Path, rel: str) -> list[dict[str, Any]]:
     path = _rooted(root, rel)
     try:
@@ -223,19 +299,39 @@ def _tree_records(root: pathlib.Path, rel: str) -> list[dict[str, Any]]:
         current, current_rel = stack.pop()
         info = current.lstat()
         if stat.S_ISLNK(info.st_mode):
-            # The only state symlinks supported are the two documented command aliases.
+            # The legacy admin-setup symlink is normalized to a regular member
+            # by the installer's archive creation.  Capture its referent's
+            # content/metadata under the alias name so manifest verification
+            # matches that normalized archive member.
+            if (current_rel == "usr/local/sbin/miura-panel-admin-setup"
+                    and os.readlink(current) == "spanish-empire-panel-admin-setup"):
+                target = _rooted(root, "usr/local/sbin/spanish-empire-panel-admin-setup")
+                target_info = target.lstat()
+                if (not stat.S_ISREG(target_info.st_mode) or target_info.st_nlink != 1):
+                    raise UnsafeStatePath("destino del alias heredado de administración no es regular")
+                records.append({"path": current_rel, "kind": "file", "uid": target_info.st_uid,
+                                "gid": target_info.st_gid, "mode": stat.S_IMODE(target_info.st_mode),
+                                "size": target_info.st_size, "sha256": _hash_file(target),
+                                "atime_ns": target_info.st_atime_ns,
+                                "mtime_ns": target_info.st_mtime_ns,
+                                "attrs": _read_xattrs(target)})
+                continue
+            # The only state symlinks supported are the documented command aliases.
             if current_rel == "usr/local/sbin/miura-panel-update" and os.readlink(current) == "spanish-empire-panel-update":
                 records.append({"path": current_rel, "kind": "symlink", "target": "spanish-empire-panel-update",
-                                "uid": info.st_uid, "gid": info.st_gid, "mode": stat.S_IMODE(info.st_mode), "mtime_ns": info.st_mtime_ns})
+                                "uid": info.st_uid, "gid": info.st_gid, "mode": stat.S_IMODE(info.st_mode),
+                                "atime_ns": info.st_atime_ns, "mtime_ns": info.st_mtime_ns})
                 continue
             if current_rel == "usr/local/sbin/miura-panel-uninstall" and os.readlink(current) == "uninstall-server-dashboard.sh":
                 records.append({"path": current_rel, "kind": "symlink", "target": "uninstall-server-dashboard.sh",
-                                "uid": info.st_uid, "gid": info.st_gid, "mode": stat.S_IMODE(info.st_mode), "mtime_ns": info.st_mtime_ns})
+                                "uid": info.st_uid, "gid": info.st_gid, "mode": stat.S_IMODE(info.st_mode),
+                                "atime_ns": info.st_atime_ns, "mtime_ns": info.st_mtime_ns})
                 continue
             raise UnsafeStatePath(f"symlink no permitido en snapshot: {current_rel}")
         if stat.S_ISDIR(info.st_mode):
             records.append({"path": current_rel, "kind": "directory", "uid": info.st_uid, "gid": info.st_gid,
-                            "mode": stat.S_IMODE(info.st_mode), "mtime_ns": info.st_mtime_ns})
+                            "mode": stat.S_IMODE(info.st_mode), "atime_ns": info.st_atime_ns,
+                            "mtime_ns": info.st_mtime_ns, "attrs": _read_xattrs(current)})
             children = sorted(current.iterdir(), key=lambda p: p.name, reverse=True)
             for child in children:
                 stack.append((child, f"{current_rel}/{child.name}"))
@@ -244,7 +340,8 @@ def _tree_records(root: pathlib.Path, rel: str) -> list[dict[str, Any]]:
                 raise UnsafeStatePath(f"hardlink no permitido en snapshot: {current_rel}")
             records.append({"path": current_rel, "kind": "file", "uid": info.st_uid, "gid": info.st_gid,
                             "mode": stat.S_IMODE(info.st_mode), "size": info.st_size,
-                            "sha256": _hash_file(current), "mtime_ns": info.st_mtime_ns})
+                            "sha256": _hash_file(current), "atime_ns": info.st_atime_ns,
+                            "mtime_ns": info.st_mtime_ns, "attrs": _read_xattrs(current)})
         else:
             raise UnsafeStatePath(f"archivo especial no permitido en snapshot: {current_rel}")
     return records
@@ -284,51 +381,143 @@ def _root_links(root: pathlib.Path, unit: str) -> dict[str, str]:
     return links
 
 
+def _unit_file_candidates(root: pathlib.Path | None, unit: str) -> list[pathlib.Path]:
+    base = pathlib.Path("/") if root is None else root
+    return [base / rel / unit for rel in UNIT_SEARCH_DIRS]
+
+
+def _masked_link(path: pathlib.Path, root: pathlib.Path | None) -> bool:
+    try:
+        target = os.readlink(path)
+    except OSError:
+        return False
+    if target == "/dev/null" or target.endswith("/dev/null"):
+        return True
+    if not target.startswith("/"):
+        base = pathlib.Path("/") if root is None else root
+        try:
+            return pathlib.Path(os.path.normpath(str(path.parent / target))) == base / "dev/null"
+        except (OSError, ValueError):
+            return False
+    return False
+
+
+def _parse_enabled(output: str, status: int, unit: str, *, file_exists: bool) -> str:
+    text = (output or "").strip()
+    first = text.splitlines()[0].strip().lower() if text else ""
+    if first in KNOWN_ENABLED:
+        if first == "not-found" and file_exists:
+            raise UnsafeStatePath(f"systemd declara not-found una unidad presente: {unit}")
+        return first
+    if not file_exists and (status != 0 or not text):
+        return "not-found"
+    if not file_exists and any(token in text.lower() for token in (
+            "not found", "not-found", "no such file", "could not be found", "does not exist")):
+        return "not-found"
+    raise UnsafeStatePath(f"no se pudo determinar el estado enabled de {unit}: {text or 'sin salida'}")
+
+
+def _live_unit_state(unit: str) -> tuple[str, str]:
+    is_template = unit.endswith("@.service") or "@." in unit
+    if is_template:
+        present = False
+        for candidate in _unit_file_candidates(None, unit):
+            try:
+                info = candidate.lstat()
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise UnsafeStatePath(f"no se pudo comprobar el archivo de {unit}: {exc}") from exc
+            if stat.S_ISLNK(info.st_mode):
+                if _masked_link(candidate, None):
+                    raise UnsafeStatePath(f"unidad enmascarada; no se puede snapshotear sin alterar la política: {unit}")
+                raise UnsafeStatePath(f"unidad systemd enlazada/no regular: {unit}")
+            if not stat.S_ISREG(info.st_mode):
+                raise UnsafeStatePath(f"unidad systemd no regular: {unit}")
+            present = True
+        if not present:
+            return "not-found", "not-found"
+        output, status = _systemctl(None, "is-enabled", unit)
+        enabled = _parse_enabled(output, status, unit, file_exists=True)
+        if enabled in ("masked", "masked-runtime"):
+            raise UnsafeStatePath(f"unidad enmascarada; no se puede snapshotear sin alterar la política: {unit}")
+        # A template name is not an instance and cannot carry a runtime state.
+        # Querying is-active/is-enabled on the template itself is rejected by
+        # several systemd versions; instances are handled by their own names.
+        return enabled, "inactive"
+
+    output, status = _systemctl(
+        None, "show", unit, "--property=LoadState", "--property=UnitFileState",
+        "--property=ActiveState", "--no-pager")
+    fields: dict[str, str] = {}
+    for line in (output or "").splitlines():
+        key, separator, value = line.partition("=")
+        if separator:
+            fields[key.strip()] = value.strip()
+    load = fields.get("LoadState", "")
+    enabled = fields.get("UnitFileState", "").lower()
+    active = fields.get("ActiveState", "").lower()
+    if load == "not-found":
+        return "not-found", "not-found"
+    if status != 0:
+        raise UnsafeStatePath(f"no se pudo consultar la unidad {unit}: {output or 'sin salida'}")
+    if load in ("masked", "masked-runtime") or enabled in ("masked", "masked-runtime"):
+        raise UnsafeStatePath(f"unidad enmascarada; no se puede snapshotear sin alterar la política: {unit}")
+    if load != "loaded":
+        raise UnsafeStatePath(f"estado de carga inesperado para {unit}: {load or 'desconocido'}")
+    if not enabled:
+        output, status = _systemctl(None, "is-enabled", unit)
+        enabled = _parse_enabled(output, status, unit, file_exists=True)
+    if enabled not in KNOWN_ENABLED:
+        raise UnsafeStatePath(f"estado enabled desconocido para {unit}: {enabled}")
+    if enabled in ("masked", "masked-runtime"):
+        raise UnsafeStatePath(f"unidad enmascarada; no se puede snapshotear sin alterar la política: {unit}")
+    if active not in KNOWN_ACTIVE:
+        raise UnsafeStatePath(f"estado active desconocido para {unit}: {active or 'desconocido'}")
+    if active == "not-found":
+        active = "inactive"
+    return enabled, active
+
+
+def _root_prefix_unit_state(root: pathlib.Path, unit: str) -> tuple[str, None, dict[str, str]]:
+    present = False
+    for candidate in _unit_file_candidates(root, unit):
+        try:
+            info = candidate.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise UnsafeStatePath(f"no se pudo comprobar el archivo de {unit}: {exc}") from exc
+        if stat.S_ISLNK(info.st_mode):
+            if _masked_link(candidate, root):
+                raise UnsafeStatePath(f"unidad enmascarada; no se puede snapshotear sin alterar la política: {unit}")
+            raise UnsafeStatePath(f"no se puede respaldar una unidad enlazada: {unit}")
+        if not stat.S_ISREG(info.st_mode):
+            raise UnsafeStatePath(f"unidad systemd no regular: {unit}")
+        present = True
+    links = _root_links(root, unit)
+    if not present:
+        if links:
+            raise UnsafeStatePath(f"wants sin unidad presente: {unit}")
+        return "not-found", None, links
+    output, status = _systemctl(root, "is-enabled", unit)
+    enabled = _parse_enabled(output, status, unit, file_exists=True)
+    if enabled in ("masked", "masked-runtime"):
+        raise UnsafeStatePath(f"unidad enmascarada; no se puede snapshotear sin alterar la política: {unit}")
+    return enabled, None, links
+
+
 def _unit_snapshot(root: pathlib.Path, root_prefix: bool) -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
-    systemd_root = root / "etc/systemd/system"
     for unit in MANAGED_UNITS:
-        unit_file = systemd_root / unit
-        if unit_file.exists() and not unit_file.is_file():
-            raise UnsafeStatePath(f"unidad systemd no regular: {unit}")
-        if unit_file.is_symlink():
-            raise UnsafeStatePath(f"no se puede respaldar una unidad enmascarada/enlazada: {unit}")
         if root_prefix:
-            links = _root_links(root, unit)
-            enabled = "enabled" if links else "disabled"
-            active = None
+            enabled, active, links = _root_prefix_unit_state(root, unit)
+            result[unit] = {"enabled": enabled, "active": active,
+                            "optional": unit in OPTIONAL_UNITS, "links": links}
         else:
-            is_template = "@" in unit
-            enabled_text, enabled_status = _systemctl(None, "is-enabled", unit)
-            active_text = ""
-            enabled = enabled_text.splitlines()[0].strip().lower() if enabled_text else "not-found"
-            known_enabled = {"enabled", "enabled-runtime", "linked", "linked-runtime", "disabled", "static", "indirect", "generated", "transient", "alias", "masked", "masked-runtime", "not-found"}
-            known_active = {"active", "reloading", "inactive", "failed", "activating", "deactivating", "maintenance", "refreshing", "unknown", "not-found"}
-            if enabled not in known_enabled:
-                if "not found" in enabled_text.lower() or "could not be found" in enabled_text.lower():
-                    enabled = "not-found"
-                else:
-                    raise UnsafeStatePath(f"no se pudo determinar el estado enabled de {unit}: {enabled_text}")
-            if enabled == "not-found":
-                active = "not-found"
-            elif is_template:
-                # systemd refuses is-active on a template name such as
-                # foo@.service; only its instances can be active.  Snapshotting
-                # the template as inactive avoids calling that invalid query.
-                active = "inactive"
-            else:
-                active_text, active_status = _systemctl(None, "is-active", unit)
-                active = active_text.splitlines()[0].strip().lower() if active_text else "unknown"
-                if active not in known_active:
-                    if "not found" in active_text.lower() or "could not be found" in active_text.lower():
-                        active = "not-found"
-                    else:
-                        raise UnsafeStatePath(f"no se pudo determinar el estado active de {unit}: {active_text}")
-            if enabled in ("masked", "masked-runtime"):
-                raise UnsafeStatePath(f"unidad enmascarada; no se puede snapshotear sin alterar la política: {unit}")
-        result[unit] = {"enabled": enabled, "active": active}
-        if root_prefix:
-            result[unit]["links"] = links
+            enabled, active = _live_unit_state(unit)
+            result[unit] = {"enabled": enabled, "active": active,
+                            "optional": unit in OPTIONAL_UNITS}
     return result
 
 
@@ -351,13 +540,19 @@ def _atomic_json(path: pathlib.Path, value: dict[str, Any]) -> None:
 def capture_state(root: os.PathLike[str] | str, backup: os.PathLike[str] | str, *, root_prefix: bool = False) -> dict[str, Any]:
     root_path = pathlib.Path(root).resolve(strict=True)
     backup_path = _backup_directory(backup)
-    records: list[dict[str, Any]] = []
-    for rel in PERSISTENT_PATHS + UNIT_PATHS:
-        records.extend(_tree_records(root_path, rel))
+    metadata_records: list[dict[str, Any]] = []
+    for rel in _capture_paths(root_path):
+        metadata_records.extend(_tree_records(root_path, rel))
+    state_roots = PERSISTENT_PATHS + UNIT_PATHS
+    records = [
+        item for item in metadata_records
+        if any(item["path"] == root or item["path"].startswith(root + "/") for root in state_roots)
+    ]
     value: dict[str, Any] = {
         "schema_version": MANIFEST_VERSION,
         "root_prefix": bool(root_prefix),
         "records": records,
+        "metadata_records": metadata_records,
         "units": _unit_snapshot(root_path, root_prefix),
         "archive_sha256": None,
     }
@@ -378,7 +573,9 @@ def _load_manifest(backup: pathlib.Path) -> dict[str, Any]:
         value = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise BackupIntegrityError("manifiesto de rollback inválido") from exc
-    if value.get("schema_version") != MANIFEST_VERSION or not isinstance(value.get("records"), list):
+    if (value.get("schema_version") != MANIFEST_VERSION
+            or not isinstance(value.get("records"), list)
+            or ("metadata_records" in value and not isinstance(value.get("metadata_records"), list))):
         raise BackupIntegrityError("versión/formato de manifiesto de rollback no compatible")
     return value
 
@@ -411,10 +608,11 @@ def _safe_archive_members(archive: pathlib.Path) -> dict[str, tarfile.TarInfo]:
         return result
 
 
-def _manifest_entries(value: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _entries_from_records(raw_records: list[Any], allowed_roots: set[str]) -> dict[str, dict[str, Any]]:
     entries: dict[str, dict[str, Any]] = {}
-    allowed_roots = set(PERSISTENT_PATHS + UNIT_PATHS)
-    for item in value["records"]:
+    for item in raw_records:
+        if not isinstance(item, dict):
+            raise BackupIntegrityError("entrada de manifiesto inválida")
         rel = item.get("path")
         path = pathlib.PurePosixPath(str(rel))
         if path.is_absolute() or ".." in path.parts or "\\" in str(rel) or rel in entries:
@@ -423,12 +621,51 @@ def _manifest_entries(value: dict[str, Any]) -> dict[str, dict[str, Any]]:
             raise BackupIntegrityError("manifiesto contiene ruta fuera del estado protegido")
         if item.get("kind") not in ("directory", "file", "symlink"):
             raise BackupIntegrityError("tipo de entrada de manifiesto desconocido")
+        attrs = item.get("attrs", [])
+        if attrs is None:
+            attrs = []
+        if not isinstance(attrs, list):
+            raise BackupIntegrityError("atributos extendidos de manifiesto inválidos")
+        for pair in attrs:
+            if (not isinstance(pair, list) or len(pair) != 2
+                    or not isinstance(pair[0], str) or not pair[0]
+                    or not isinstance(pair[1], str)):
+                raise BackupIntegrityError("atributo extendido de manifiesto inválido")
+            try:
+                base64.b64decode(pair[1].encode("ascii"), validate=True)
+            except (ValueError, UnicodeEncodeError) as exc:
+                raise BackupIntegrityError("valor de atributo extendido inválido") from exc
+        for field in ("uid", "gid", "mode", "atime_ns", "mtime_ns", "size"):
+            if field in item and (type(item[field]) is not int or item[field] < 0):
+                raise BackupIntegrityError("metadato numérico inválido en manifiesto")
         entries[rel] = item
     return entries
 
 
+def _manifest_entries(value: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return _entries_from_records(value["records"], set(PERSISTENT_PATHS + UNIT_PATHS))
+
+
+def _metadata_entries(value: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    raw = value.get("metadata_records")
+    if raw is None:
+        return _manifest_entries(value)
+    return _entries_from_records(raw, set(BACKUP_PATHS))
+
+
+def _combined_manifest_entries(value: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    combined = _manifest_entries(value)
+    metadata = _metadata_entries(value)
+    for rel, item in metadata.items():
+        previous = combined.get(rel)
+        if previous is not None and previous != item:
+            raise BackupIntegrityError(f"metadatos inconsistentes en manifiesto: {rel}")
+        combined[rel] = item
+    return combined
+
+
 def _verify_records(value: dict[str, Any], members: dict[str, tarfile.TarInfo]) -> None:
-    records = _manifest_entries(value)
+    records = _combined_manifest_entries(value)
     with tarfile.open(value["_archive"], "r:gz") as tar:
         for rel, item in records.items():
             member = members.get(rel)
@@ -502,19 +739,36 @@ def _remove_path(path: pathlib.Path) -> None:
 
 
 def _apply_metadata(path: pathlib.Path, item: dict[str, Any]) -> None:
-    if os.geteuid() == 0:
-        os.chown(path, int(item["uid"]), int(item["gid"]), follow_symlinks=False)
-    else:
-        st = path.lstat()
-        if (st.st_uid, st.st_gid) != (int(item["uid"]), int(item["gid"])):
-            try:
-                os.chown(path, int(item["uid"]), int(item["gid"]), follow_symlinks=False)
-            except PermissionError as exc:
-                raise BackupIntegrityError(f"no se pueden restaurar owner/group de {item['path']}") from exc
-    if item["kind"] != "symlink":
+    uid, gid = int(item["uid"]), int(item["gid"])
+    try:
+        if os.geteuid() == 0:
+            os.chown(path, uid, gid, follow_symlinks=False)
+        else:
+            st = path.lstat()
+            if (st.st_uid, st.st_gid) != (uid, gid):
+                os.chown(path, uid, gid, follow_symlinks=False)
+    except PermissionError as exc:
+        raise BackupIntegrityError(f"no se pueden restaurar owner/group de {item['path']}") from exc
+    except OSError as exc:
+        raise BackupIntegrityError(f"no se puede restaurar owner/group de {item['path']}") from exc
+    if item["kind"] == "symlink":
+        return
+    try:
         os.chmod(path, int(item["mode"]), follow_symlinks=False)
-    if item.get("mtime_ns") is not None and item["kind"] != "symlink":
-        os.utime(path, ns=(int(item["mtime_ns"]), int(item["mtime_ns"])), follow_symlinks=False)
+        mtime_ns = item.get("mtime_ns")
+        if mtime_ns is not None:
+            atime_ns = item.get("atime_ns", mtime_ns)
+            os.utime(path, ns=(int(atime_ns), int(mtime_ns)), follow_symlinks=False)
+    except OSError as exc:
+        raise BackupIntegrityError(f"no se pueden restaurar permisos/tiempos de {item['path']}") from exc
+    for pair in item.get("attrs", []) or []:
+        name, encoded = pair
+        try:
+            value = base64.b64decode(encoded.encode("ascii"), validate=True)
+            os.setxattr(path, name, value, follow_symlinks=False)
+        except (OSError, ValueError, UnicodeEncodeError) as exc:
+            raise BackupIntegrityError(
+                f"no se pudo restaurar el atributo extendido de {item['path']}") from exc
 
 
 def restore_persistent_state(root: os.PathLike[str] | str, backup: os.PathLike[str] | str,
@@ -572,6 +826,50 @@ def restore_persistent_state(root: os.PathLike[str] | str, backup: os.PathLike[s
                 _apply_metadata(target, item)
 
 
+def restore_metadata(root: os.PathLike[str] | str, backup: os.PathLike[str] | str, *,
+                     root_prefix: bool = False) -> None:
+    """Restore owners, groups, modes, timestamps, ACLs and extended attributes.
+
+    Content restoration happens in restore_persistent_state() for persistent
+    state/units and in the installer's verified extraction for the web tree
+    and helper commands.  This second, mandatory pass covers every backed-up
+    path so helper binaries and web files do not silently lose their original
+    group, mode, ACLs or xattrs.
+    """
+    root_path = pathlib.Path(root).resolve(strict=True)
+    value = _load_manifest(pathlib.Path(backup))
+    records = _metadata_entries(value)
+    # Validate all paths and types before changing metadata of any path.
+    for rel, item in records.items():
+        target = _rooted(root_path, rel)
+        try:
+            st = target.lstat()
+        except FileNotFoundError as exc:
+            raise BackupIntegrityError(f"falta la ruta restaurada para metadatos: {rel}") from exc
+        if item["kind"] == "symlink":
+            if not stat.S_ISLNK(st.st_mode) or os.readlink(target) != item.get("target"):
+                raise BackupIntegrityError(f"symlink restaurado no coincide para metadatos: {rel}")
+        elif item["kind"] == "directory":
+            if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode):
+                raise BackupIntegrityError(f"directorio restaurado no coincide para metadatos: {rel}")
+        else:
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                raise BackupIntegrityError(f"archivo restaurado no es regular/exclusivo: {rel}")
+    hardened_units = {
+        "etc/systemd/system/server-dashboard-web.service",
+        "etc/systemd/system/server-dashboard-collector.service",
+    }
+    for rel, item in records.items():
+        target = _rooted(root_path, rel)
+        if item["kind"] == "file" and rel not in hardened_units:
+            if _hash_file(target) != item.get("sha256"):
+                raise BackupIntegrityError(f"contenido restaurado no coincide con el manifiesto: {rel}")
+    for rel, item in sorted(records.items(),
+                            key=lambda pair: (pair[0].count("/"), pair[0]),
+                            reverse=True):
+        _apply_metadata(_rooted(root_path, rel), item)
+
+
 def restore_unit_states(root: os.PathLike[str] | str, backup: os.PathLike[str] | str, *, root_prefix: bool = False) -> None:
     root_path = pathlib.Path(root).resolve(strict=True)
     value = _load_manifest(pathlib.Path(backup))
@@ -622,17 +920,34 @@ def restore_unit_states(root: os.PathLike[str] | str, backup: os.PathLike[str] |
             # Their definitions were already restored and daemon-reloaded.
             continue
         state = units[unit]
+        if not isinstance(state, dict):
+            raise BackupIntegrityError(f"estado de unidad inválido en manifiesto: {unit}")
         enabled = state.get("enabled")
         active = state.get("active")
+        if enabled not in KNOWN_ENABLED:
+            raise BackupIntegrityError(f"estado enabled desconocido en manifiesto: {unit}")
+        if active not in KNOWN_ACTIVE:
+            raise BackupIntegrityError(f"estado active desconocido en manifiesto: {unit}")
+        if enabled in ("masked", "masked-runtime"):
+            raise BackupIntegrityError(f"el manifiesto contiene una unidad enmascarada no restaurable: {unit}")
+        if enabled == "not-found":
+            if active == "not-found" or active == "inactive":
+                # The unit did not exist before the upgrade. Its definition
+                # was removed by state restoration; do not issue operations
+                # against a non-existent unit name.
+                continue
+            raise BackupIntegrityError(f"estado inconsistente para unidad inexistente: {unit}")
         if enabled in ("enabled", "enabled-runtime", "linked", "linked-runtime"):
             args = ("enable", "--runtime", unit) if enabled.endswith("-runtime") else ("enable", unit)
             output, status = _systemctl(None, *args)
             if status:
                 raise BackupIntegrityError(f"no se pudo restaurar enabled de {unit}: {output}")
-        elif enabled in ("disabled", "not-found"):
+        elif enabled == "disabled":
             output, status = _systemctl(None, "disable", "--now", unit)
-            if status and enabled != "not-found":
+            if status:
                 raise BackupIntegrityError(f"no se pudo deshabilitar {unit}: {output}")
+        elif enabled not in ("static", "indirect", "generated", "transient", "alias"):
+            raise BackupIntegrityError(f"estado enabled no restaurable para {unit}: {enabled}")
         if active == "active":
             # Restart long-lived units whose definitions/socket/listener may
             # have changed; never re-run oneshot jobs merely to restore state.
@@ -645,7 +960,7 @@ def restore_unit_states(root: os.PathLike[str] | str, backup: os.PathLike[str] |
             output, status = _systemctl(None, action, unit)
             if status:
                 raise BackupIntegrityError(f"no se pudo restaurar activo de {unit}: {output}")
-        elif active in ("inactive", "failed", "unknown", "not-found"):
+        else:
             _systemctl(None, "stop", unit)
     _systemctl(None, "daemon-reload")
 
@@ -672,6 +987,7 @@ def main(argv: list[str] | None = None) -> int:
     verify = subs.add_parser("verify"); verify.add_argument("--backup", required=True); verify.add_argument("--archive", required=True)
     restore = subs.add_parser("restore"); restore.add_argument("--root", required=True); restore.add_argument("--backup", required=True); restore.add_argument("--archive", required=True); restore.add_argument("--root-prefix", action="store_true")
     unitstate = subs.add_parser("restore-unit-state"); unitstate.add_argument("--root", required=True); unitstate.add_argument("--backup", required=True); unitstate.add_argument("--root-prefix", action="store_true")
+    metadata = subs.add_parser("restore-metadata"); metadata.add_argument("--root", required=True); metadata.add_argument("--backup", required=True); metadata.add_argument("--root-prefix", action="store_true")
     transition = subs.add_parser("transition-units"); transition.add_argument("--root", required=True); transition.add_argument("--root-prefix", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -687,6 +1003,8 @@ def main(argv: list[str] | None = None) -> int:
             restore_persistent_state(args.root, args.backup, args.archive, root_prefix=args.root_prefix)
         elif args.command == "restore-unit-state":
             restore_unit_states(args.root, args.backup, root_prefix=args.root_prefix)
+        elif args.command == "restore-metadata":
+            restore_metadata(args.root, args.backup, root_prefix=args.root_prefix)
         elif args.command == "transition-units":
             transition_to_current_units(args.root, root_prefix=args.root_prefix)
     except UpgradeStateError as exc:

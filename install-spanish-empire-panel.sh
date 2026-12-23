@@ -28,6 +28,7 @@ MODE=''
 UPGRADE=0
 ROLLBACK=''
 ROLLBACK_REQUESTED=0
+NETWORK_POLICY=''
 ROOT_PREFIX=''
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 PAYLOAD_TMP=''
@@ -498,7 +499,7 @@ validate_existing_update_unit
 if ((UPGRADE)); then
   [[ -f "$(root_path "$CONF_REL")" && -f "$(root_path "$WEB_REL/version.json")" ]] ||
     fail 'No se encuentra una instalación completa; se cancela antes de cualquier cambio'
-  python3 "$SCRIPT_DIR/upgrade_state.py" check-network --root "${ROOT_PREFIX:-/}" ||
+  NETWORK_POLICY="$(python3 "$SCRIPT_DIR/upgrade_state.py" check-network --root "${ROOT_PREFIX:-/}")" ||
     fail 'No se puede determinar la ACL previa con seguridad; la instalación no se ha modificado'
 fi
 LEGACY_UNINSTALL_ALIAS_PATH="$(root_path usr/local/sbin/miura-panel-uninstall)"
@@ -1096,8 +1097,6 @@ def atomic_update(path, content, info):
 conf=root/'etc/server-dashboard.conf'
 if conf.exists() or conf.is_symlink():
     regular(conf,'server-dashboard.conf')
-    if os.geteuid()==0 and read_gid>=0: os.chown(conf,0,read_gid)
-    conf.chmod(0o640)
 required_units={
  'etc/systemd/system/server-dashboard-web.service':{
   'SupplementaryGroups':'server-dashboard-prefs server-dashboard-read',
@@ -1117,6 +1116,42 @@ for rel,required in required_units.items():
     except ValueError: continue
     lines[service_index+1:service_index+1]=[f'{key}={value}' for key,value in required.items()]
     atomic_update(path,'\n'.join(lines)+'\n',info)
+PY
+  if [[ -n "$ROOT_PREFIX" ]]; then
+    python3 "$SCRIPT_DIR/upgrade_state.py" restore-metadata --root "$ROOT_PREFIX" --backup "$ROLLBACK" --root-prefix ||
+      fail 'No se pudieron restaurar los propietarios, grupos, permisos, ACL o atributos extendidos'
+  else
+    python3 "$SCRIPT_DIR/upgrade_state.py" restore-metadata --root / --backup "$ROLLBACK" ||
+      fail 'No se pudieron restaurar los propietarios, grupos, permisos, ACL o atributos extendidos'
+  fi
+  # Compatibility repair for legacy releases whose helper/config/web modes
+  # were not readable by the service groups. It is a no-op when restored
+  # metadata already satisfies the current service contract, so modern
+  # installations keep their exact owner/group/mode/ACL/xattrs.
+  python3 - "${ROOT_PREFIX:-/}" "${READ_GID:--1}" <<'PY'
+import os, pathlib, stat, sys
+root=pathlib.Path(sys.argv[1]).resolve(strict=True)
+read_gid=int(sys.argv[2])
+if os.geteuid()!=0 or read_gid<0: raise SystemExit(0)
+def ensure(path, mode, *, directory=False):
+    try: info=path.lstat()
+    except FileNotFoundError: return
+    if stat.S_ISLNK(info.st_mode): raise SystemExit(f'Rollback rechaza enlace en reparación de acceso: {path}')
+    if directory and not stat.S_ISDIR(info.st_mode): raise SystemExit(f'Se esperaba directorio: {path}')
+    if not directory and not stat.S_ISREG(info.st_mode): raise SystemExit(f'Se esperaba archivo regular: {path}')
+    if (info.st_uid,info.st_gid)!=(0,read_gid): os.chown(path,0,read_gid)
+    if stat.S_IMODE(info.st_mode)!=mode: os.chmod(path,mode)
+conf=root/'etc/server-dashboard.conf'
+if conf.exists() or conf.is_symlink(): ensure(conf,0o640)
+web=root/'var/www/server-dashboard'
+if web.exists() or web.is_symlink():
+    ensure(web,0o750,directory=True)
+    for path in sorted(web.rglob('*')):
+        ensure(path,0o750 if path.is_dir() else 0o640,directory=path.is_dir())
+for rel in ('usr/local/sbin/server-dashboard-live.py',
+            'usr/local/sbin/server-dashboard-admin.py',
+            'usr/local/sbin/sep-admin-fleet.py'):
+    ensure(root.joinpath(*pathlib.PurePosixPath(rel).parts),0o750)
 PY
   if [[ -n "$ROOT_PREFIX" && -f "$ROLLBACK/restore-server-dashboard-group-membership" ]]; then
     python3 - "$ROOT_PREFIX" "$ADMIN_USER" <<'PY'
@@ -1361,7 +1396,7 @@ else
   python3 "$SCRIPT_DIR/upgrade_state.py" capture --root / --backup "$BACKUP" ||
     fail 'No se pudo capturar el estado privado necesario para rollback; instalación cancelada'
 fi
-TAR_ARGS=(-czf "$BACKUP/panel-backup.tar.gz" -C "${ROOT_PREFIX:-/}" --ignore-failed-read "${BACKUP_PATHS[@]}")
+TAR_ARGS=(-czf "$BACKUP/panel-backup.tar.gz" -C "${ROOT_PREFIX:-/}" --acls --xattrs --xattrs-include='*' --ignore-failed-read "${BACKUP_PATHS[@]}")
 if [[ -n "$LEGACY_ADMIN_ALIAS_SNAPSHOT" ]]; then
   TAR_ARGS+=(-C "$BACKUP" '--transform=s|^\.miura-panel-admin-setup\.snapshot$|usr/local/sbin/miura-panel-admin-setup|' .miura-panel-admin-setup.snapshot)
 fi
@@ -1650,9 +1685,10 @@ fi
 
 if ((UPGRADE)); then
   CONF_MODIFIED=1
-  python3 - "$CONF" <<'PY'
+  python3 - "$CONF" "$NETWORK_POLICY" <<'PY'
 import os, pathlib, stat, sys, tempfile
 path=pathlib.Path(sys.argv[1])
+network_policy=sys.argv[2]
 original=path.read_bytes()
 lines=original.splitlines(keepends=True)
 mode_keys=[]; bind_keys=[]; network_keys=[]; admin_bind_keys=[]; http_bind_keys=[]
@@ -1669,6 +1705,13 @@ changed=False
 if not mode_keys:
     lines.append((b'' if not original or original.endswith(b'\n') else b'\n')+b'DASHBOARD_MODE=normal\n')
     changed=True
+if not network_keys and network_policy == 'loopback-only':
+    # The legacy listener was provably bound to loopback only. Make that
+    # effective policy explicit without widening it to LAN/VPN ranges.
+    if lines and not lines[-1].endswith(b'\n'):
+        lines[-1] += b'\n'
+    lines.append(b'DASHBOARD_ALLOWED_NETWORKS=127.0.0.0/8\n')
+    changed=True
 updated=b''.join(lines)
 if not changed: raise SystemExit(0)
 st=path.stat()
@@ -1676,7 +1719,9 @@ fd,tmp=tempfile.mkstemp(prefix=path.name+'.pending-', dir=path.parent)
 try:
     with os.fdopen(fd,'wb') as output:
         output.write(updated); output.flush(); os.fsync(output.fileno())
-    os.chmod(tmp, stat.S_IMODE(st.st_mode)); os.chown(tmp, st.st_uid, st.st_gid)
+    os.chown(tmp, st.st_uid, st.st_gid); os.chmod(tmp, stat.S_IMODE(st.st_mode))
+    for name in os.listxattr(path):
+        os.setxattr(tmp, name, os.getxattr(path, name))
     os.replace(tmp,path)
     dirfd=os.open(path.parent,os.O_RDONLY)
     try: os.fsync(dirfd)
