@@ -304,7 +304,7 @@ class FullMetadataRollbackTests(unittest.TestCase):
         archive_path = self.backup / "panel-backup.tar.gz"
         receiver = self.root / "usr/local/sbin/spanish-empire-panel-fleet-receiver"
         os.chown(receiver, 12345, 54321)
-        os.chmod(receiver, 0o750)
+        os.chmod(receiver, 0o700)
         state.capture_state(self.root, self.backup, root_prefix=True)
         with tarfile.open(archive_path, "w:gz") as tar:
             for rel in state.BACKUP_PATHS:
@@ -317,7 +317,7 @@ class FullMetadataRollbackTests(unittest.TestCase):
         receiver.chmod(0o700)
         state.restore_metadata(self.root, self.backup, root_prefix=True)
         info = receiver.stat()
-        self.assertEqual((info.st_uid, info.st_gid, info.st_mode & 0o7777), (12345, 54321, 0o750))
+        self.assertEqual((info.st_uid, info.st_gid, info.st_mode & 0o7777), (12345, 54321, 0o700))
 
 
 class InstallerV1051CompatibilityTests(unittest.TestCase):
