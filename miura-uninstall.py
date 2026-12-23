@@ -257,9 +257,14 @@ def run(purge=False):
                 raise UnsafeState(f"ownership or mode changed: {p}")
             verify_file(p, entry["sha256"])
     if ROOT == Path("/"):
-        for unit in UNITS: subprocess.run(["systemctl", "disable", "--now", unit], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        subprocess.run(["systemctl", "stop", "server-dashboard-admin-update-trigger@*.service"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for unit in UNITS:
+            if "@" in unit:
+                # Template names are not valid enable/disable operands; stop
+                # existing instances separately below.
+                continue
+            subprocess.run(["systemctl", "disable", "--now", unit],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _stop_trigger_instances()
     for p in actions["remove_paths"]:
         target(p).unlink(missing_ok=True)
     if purge:
@@ -288,6 +293,29 @@ def run(purge=False):
         p = target(d)
         try: p.rmdir()
         except OSError: pass
+
+
+def _stop_trigger_instances():
+    """Stop only actual trigger instances; never pass a template to systemctl."""
+    pattern = "server-dashboard-admin-update-trigger@*.service"
+    try:
+        listing = subprocess.run(
+            ["systemctl", "list-units", "--all", "--type=service", "--no-legend",
+             "--plain", pattern],
+            capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    if listing.returncode:
+        return
+    for line in listing.stdout.splitlines():
+        fields = line.split()
+        if not fields:
+            continue
+        name = fields[0]
+        if re.fullmatch(r"server-dashboard-admin-update-trigger@[A-Za-z0-9_.-]+\.service", name):
+            subprocess.run(["systemctl", "stop", name],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
 
 def main():
     parser = argparse.ArgumentParser()

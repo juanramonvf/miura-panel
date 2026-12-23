@@ -7,8 +7,9 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+CURRENT_VERSION = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["version"]
 INSTALLER = pathlib.Path(os.environ.get(
-    "MIURA_INSTALLER_PATH", ROOT / "dist/install-spanish-empire-panel-v1.0.50.sh"
+    "MIURA_INSTALLER_PATH", ROOT / "dist" / f"install-spanish-empire-panel-v{CURRENT_VERSION}.sh"
 )).resolve()
 LEGACY_INSTALLER = ROOT / "dist/install-spanish-empire-panel-v1.0.39.sh"
 ALIAS = "miura-panel-update"

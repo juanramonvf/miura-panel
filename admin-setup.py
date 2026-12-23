@@ -3,6 +3,8 @@
 
 Sin valores por defecto de contraseña. No abre firewall ni modifica el router.
 """
+import base64
+import errno
 import getpass
 import grp
 import hashlib
@@ -22,6 +24,40 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+
+def capture_xattrs(path):
+    try:
+        names=os.listxattr(path,follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno in (errno.ENOTSUP,getattr(errno,'EOPNOTSUPP',errno.ENOTSUP)):
+            return []
+        raise
+    result=[]
+    for name in sorted(names):
+        try:
+            value=os.getxattr(path,name,follow_symlinks=False)
+        except OSError as exc:
+            if exc.errno==errno.ENODATA:
+                continue
+            raise
+        result.append([name,base64.b64encode(value).decode('ascii')])
+    return result
+
+
+def restore_xattrs(path,attrs):
+    if attrs is None:
+        return
+    if not isinstance(attrs,list):
+        die('Manifiesto de rollback con atributos extendidos inválidos')
+    for item in attrs:
+        if not isinstance(item,list) or len(item)!=2 or not isinstance(item[0],str) or not item[0] or not isinstance(item[1],str):
+            die('Manifiesto de rollback con atributos extendidos inválidos')
+        try:
+            value=base64.b64decode(item[1].encode('ascii'),validate=True)
+            os.setxattr(path,item[0],value,follow_symlinks=False)
+        except (OSError,ValueError,UnicodeEncodeError):
+            die('No se pudieron restaurar los atributos extendidos del rollback')
 
 ROOT_PREFIX=Path(os.environ['MIURA_ROOT_PREFIX']).resolve() if os.environ.get('MIURA_ROOT_PREFIX') else None
 if ROOT_PREFIX == Path('/'):
@@ -365,6 +401,7 @@ def migrate_admin_unit():
             'path':str(path),'backup':str(target),'present':True,
             'mode':stat.S_IMODE(original.st_mode),'uid':original.st_uid,'gid':original.st_gid,
             'atime_ns':original.st_atime_ns,'mtime_ns':original.st_mtime_ns,
+            'attrs':capture_xattrs(path),
         })
     if ADMIN_UNIT not in paths:
         metadata.append({'path':str(ADMIN_UNIT),'present':False})
@@ -409,6 +446,7 @@ def restore_admin_unit_migration(backup):
         tmp.chmod(int(item['mode']))
         if 'atime_ns' in item and 'mtime_ns' in item:
             os.utime(tmp,ns=(item['atime_ns'],item['mtime_ns']))
+        restore_xattrs(tmp,item.get('attrs',[]))
         os.replace(tmp,dest)
     if not ROOT_PREFIX:run('/usr/bin/systemctl','daemon-reload')
 

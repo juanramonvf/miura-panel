@@ -743,7 +743,7 @@
   <div class="sep-brand-center">
     <img class="sep-brand-logo" src="/assets/sep-logo.png" alt="Miura Panel" width="42" height="42">
     <div class="sep-brand-stack">
-      <div class="miura-brand-title"><span class="sep-brand">Miura Panel</span><span class="sep-ver">v1.0.50</span></div>
+      <div class="miura-brand-title"><span class="sep-brand">Miura Panel</span><span class="sep-ver">v1.0.51</span></div>
       <div class="sep-brand-help"><a href="https://miura.srtgateway.ovh/help/" target="_blank" rel="noopener noreferrer" title="Manual completo de Miura Panel">? Ayuda</a><a href="https://miura.srtgateway.ovh/news/" target="_blank" rel="noopener noreferrer" title="Historial de cambios">↻ Novedades</a></div>
     </div>
   </div>
@@ -1904,7 +1904,7 @@ $('#updateAllBtn').addEventListener('click',()=>startDockerUpdate('update_all'))
 /* Detecta el reinicio de Miura Panel después de una actualización sin F5.
    Nunca solicita otra instalación ni interrumpe trabajos del servidor. */
 (()=>{
-  const installedAtLoad='1.0.50';
+  const installedAtLoad='1.0.51';
   let checking=false;
   async function checkReload(){
     if(checking)return;

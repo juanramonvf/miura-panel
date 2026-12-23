@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.51
+
+- Corregida la captura de estado de unidades systemd inexistentes u opcionales: se consulta `LoadState`/`UnitFileState`/`ActiveState` mediante `systemctl show`, se distinguen `not-found`, `disabled`, `static`, activas y `masked`, y no se ocultan errores reales de systemd. El rollback omite operaciones sobre unidades que no existían.
+- Ampliado el manifiesto y el rollback para conservar propietarios, grupos, permisos, marcas de tiempo, ACL y atributos extendidos de todas las rutas respaldadas (web, helpers, configuración, unidades y estado). La restauración verifica contenido y metadatos antes de aplicarlos.
+- Las instalaciones antiguas con listener limitado a loopback reciben una allowlist explícita `127.0.0.0/8` durante la actualización; los listeners no loopback sin allowlist siguen fallando cerrados sin ampliar redes.
+- El desinstalador deja de pasar nombres de plantilla a `systemctl disable --now`; detiene solo instancias reales del disparador.
+- La migración de unidades de administración conserva también ACL y atributos extendidos.
+- El cleanup de un rollback automático ya exitoso deja de sobrescribir `/etc/server-dashboard.conf` con la copia auxiliar 0600, conservando contenido, modo, ACL y xattrs restaurados.
+- Regresiones automatizadas para unidades ausentes/opcionales/estáticas/enmascaradas, metadatos completos, actualización interrumpida y rollback desde instaladores históricos.
+
 ## v1.0.50
 
 - Corregida la captura/rollback de la unidad plantilla `server-dashboard-admin-update-trigger@.service`, que fallaba al consultar `is-active` sobre la plantilla.

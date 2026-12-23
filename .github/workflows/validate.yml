@@ -113,7 +113,8 @@ jobs:
               tests.test_web_service_permissions \
               tests.test_admin_https_bootstrap.AdminHttpsBootstrapTests.test_admin_identity_can_read_runtime_files_and_only_write_allowlisted_paths \
               tests.test_admin_https_bootstrap.AdminHttpsBootstrapTests.test_admin_status_permissions_on_upgrade_creation_and_restore \
-              tests.test_legacy_symlink_upgrade.LegacyAdminSetupSymlinkUpgradeTests.test_foreign_owned_referent_is_rejected
+              tests.test_legacy_symlink_upgrade.LegacyAdminSetupSymlinkUpgradeTests.test_foreign_owned_referent_is_rejected \
+              tests.test_v1051_unit_state_metadata.FullMetadataRollbackTests.test_rollback_restores_non_root_owner_and_group
 
       - name: Exercise real Miura systemd, TLS, and strict-host-key SSH in isolation
         env:

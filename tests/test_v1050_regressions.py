@@ -22,20 +22,30 @@ class TemplateUnitStateTests(unittest.TestCase):
 
         def fake_systemctl(root_prefix, *args):
             calls.append(args)
-            operation, unit = args
+            operation = args[0]
             if operation == "is-enabled":
+                unit = args[1]
                 return ("static", 0) if unit == TEMPLATE_UNIT else ("disabled", 0)
-            if operation == "is-active":
-                if unit == TEMPLATE_UNIT:
-                    raise AssertionError("is-active called on a template unit")
-                return ("inactive", 0)
+            if operation == "show":
+                return ("LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive\n", 0)
             return ("", 0)
 
+        original_candidates = state._unit_file_candidates
+
+        def candidates(root, unit):
+            if unit == TEMPLATE_UNIT:
+                return [pathlib.Path(temp) / "template-unit.service"]
+            return original_candidates(root, unit)
+
         with tempfile.TemporaryDirectory(prefix="miura-template-unit-") as temp, \
+                patch.object(state, "_unit_file_candidates", side_effect=candidates), \
                 patch.object(state, "_systemctl", side_effect=fake_systemctl):
+            (pathlib.Path(temp) / "template-unit.service").write_text("[Unit]\nDescription=fixture\n",
+                                                                      encoding="utf-8")
             units = state._unit_snapshot(pathlib.Path(temp), root_prefix=False)
-        self.assertEqual(units[TEMPLATE_UNIT], {"enabled": "static", "active": "inactive"})
-        self.assertNotIn(("is-active", TEMPLATE_UNIT), calls)
+        self.assertEqual(units[TEMPLATE_UNIT], {"enabled": "static", "active": "inactive", "optional": True})
+        self.assertFalse(any(call[0] == "is-active" for call in calls))
+        self.assertFalse(any(call[0] == "show" and call[1] == TEMPLATE_UNIT for call in calls))
 
     def test_live_restore_never_passes_template_name_to_runtime_actions(self):
         payload = {"units": {
@@ -71,14 +81,14 @@ class AdminFleetUpdaterPathTests(unittest.TestCase):
             legacy = folder / "update.py"
             source = (
                 "def check():\n"
-                "    return {'status':'ok','current':'1.0.50','latest':'1.0.50','update_available':False}\n"
+                "    return {'status':'ok','current':'1.0.51','latest':'1.0.51','update_available':False}\n"
             )
             legacy.write_text(source, encoding="utf-8")
             with patch.object(module, "UPDATER", current), patch.object(module, "LEGACY_UPDATER", legacy):
-                self.assertEqual(module.latest_local(), ("1.0.50", "1.0.50", False))
+                self.assertEqual(module.latest_local(), ("1.0.51", "1.0.51", False))
                 current.write_text(source, encoding="utf-8")
                 legacy.unlink()
-                self.assertEqual(module.latest_local(), ("1.0.50", "1.0.50", False))
+                self.assertEqual(module.latest_local(), ("1.0.51", "1.0.51", False))
                 current.unlink()
                 with self.assertRaises(ValueError):
                     module.latest_local()
@@ -108,10 +118,10 @@ class InstallerAndUiRegressionTests(unittest.TestCase):
         self.assertLessEqual(anchors, {"actualizaciones", "docker", "https", "recuperacion", "servidores", "ssh"})
 
     def test_development_version_is_not_published_v1049_label(self):
-        self.assertIn('"version": "1.0.50"', (ROOT / "version.json").read_text(encoding="utf-8"))
+        self.assertIn('"version": "1.0.51"', (ROOT / "version.json").read_text(encoding="utf-8"))
         index = (ROOT / "index.html").read_text(encoding="utf-8")
-        self.assertIn('<span class="sep-ver">v1.0.50</span>', index)
-        self.assertIn("const installedAtLoad='1.0.50';", index)
+        self.assertIn('<span class="sep-ver">v1.0.51</span>', index)
+        self.assertIn("const installedAtLoad='1.0.51';", index)
 
 
 if __name__ == "__main__":

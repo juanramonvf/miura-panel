@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -203,6 +204,26 @@ class UninstallSafetyTests(unittest.TestCase):
     def test_never_targets_shared_accounts_or_dependencies(self):
         with self.assertRaises(MODULE.UnsafeState):
             MODULE.plan({"files": {}, "created_users": ["www-data"], "created_groups": ["docker"]})
+
+    def test_trigger_instances_are_stopped_without_template_operand(self):
+        listing = types.SimpleNamespace(
+            returncode=0,
+            stdout="server-dashboard-admin-update-trigger@abc123.service loaded active running\n"
+                   "other.service loaded active running\n",
+        )
+        def fake_run(*args, **kwargs):
+            return listing if args and "list-units" in args[0] else types.SimpleNamespace(returncode=0)
+
+        with patch.object(MODULE.subprocess, "run", side_effect=fake_run) as run:
+            MODULE._stop_trigger_instances()
+        self.assertEqual(run.call_count, 2)
+        list_call, stop_call = (call.args[0] for call in run.call_args_list)
+        self.assertIn("list-units", list_call)
+        self.assertIn("server-dashboard-admin-update-trigger@*.service", list_call)
+        self.assertEqual(stop_call, ["systemctl", "stop",
+                                     "server-dashboard-admin-update-trigger@abc123.service"])
+        source = (ROOT / "miura-uninstall.py").read_text(encoding="utf-8")
+        self.assertIn('if "@" in unit:', source)
 
 if __name__ == "__main__":
     unittest.main()
