@@ -1,4 +1,4 @@
-# Miura Panel v1.0.50 (desarrollo, no publicada)
+# Miura Panel v1.0.50
 
 ## Cambios
 
@@ -8,7 +8,9 @@
 - La interfaz usa los enlaces oficiales de ayuda y novedades en `https://miura.srtgateway.ovh/`; deja de depender de `sep.mundopeke.es`.
 - Añade regresiones para los tres defectos de actualización, la ruta del actualizador y los enlaces de la interfaz.
 
-## Notas
+## Seguridad y compatibilidad
 
-- Versión de desarrollo no publicada. No se ha creado tag, release, manifiesto estable ni despliegue con este contenido.
-- Requiere revisión y CI nativa x86_64/ARM64 antes de cualquier publicación.
+- No cambia el diseño de red, firewall, VPN ni autenticación. El preflight sigue fallando cerrado si falta una allowlist explícita en un listener no loopback.
+- Conserva la configuración, credenciales/certificados, preferencias, destinos SSH y unidades/timers existentes; el receptor de flota mantiene el grupo `sep-fleet` cuando la cuenta existe.
+- Corrige la compatibilidad del rollback con versiones anteriores y con la unidad plantilla de actualización.
+- Validado con CI nativa x86_64/ARM64, CodeQL y pruebas aisladas de instalación, actualización, rollback y desinstalación.

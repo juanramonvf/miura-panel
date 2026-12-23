@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.0.50 (desarrollo, no publicada)
+## v1.0.50
 
 - Corregida la captura/rollback de la unidad plantilla `server-dashboard-admin-update-trigger@.service`, que fallaba al consultar `is-active` sobre la plantilla.
 - El instalador conserva el grupo `sep-fleet` del receptor SSH de flota cuando existe.
