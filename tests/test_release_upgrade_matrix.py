@@ -7,8 +7,8 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-TARGET = pathlib.Path(os.environ.get("MIURA_INSTALLER_PATH", ROOT / "dist/install-spanish-empire-panel-v1.0.48.sh")).resolve()
-VERSIONS = ("1.0.39", "1.0.43", "1.0.48")
+TARGET = pathlib.Path(os.environ.get("MIURA_INSTALLER_PATH", ROOT / "dist/install-spanish-empire-panel-v1.0.50.sh")).resolve()
+VERSIONS = ("1.0.39", "1.0.43", "1.0.48", "1.0.49")
 
 
 class ReleaseUpgradeMatrixTests(unittest.TestCase):

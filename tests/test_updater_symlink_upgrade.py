@@ -8,7 +8,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 INSTALLER = pathlib.Path(os.environ.get(
-    "MIURA_INSTALLER_PATH", ROOT / "dist/install-spanish-empire-panel-v1.0.48.sh"
+    "MIURA_INSTALLER_PATH", ROOT / "dist/install-spanish-empire-panel-v1.0.50.sh"
 )).resolve()
 LEGACY_INSTALLER = ROOT / "dist/install-spanish-empire-panel-v1.0.39.sh"
 ALIAS = "miura-panel-update"

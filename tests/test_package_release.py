@@ -11,6 +11,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 PACKAGE_SCRIPT = ROOT / "scripts" / "release" / "package_release.py"
 
 
+def next_candidate_version() -> str:
+    stable = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["version"]
+    major, minor, patch = (int(part) for part in stable.split("."))
+    return f"{major}.{minor}.{patch + 1}"
+
+
 class PackageReleasePreconditionTests(unittest.TestCase):
     def test_version_mismatch_fails_before_creating_output_directory(self):
         with tempfile.TemporaryDirectory(prefix="miura-package-wrong-version-") as temp:
@@ -29,10 +35,11 @@ class PackageReleasePreconditionTests(unittest.TestCase):
 
     def test_candidate_version_is_built_and_validated_without_changing_stable_manifest(self):
         stable_before = (ROOT / "version.json").read_bytes()
+        candidate_version = next_candidate_version()
         with tempfile.TemporaryDirectory(prefix="miura-package-candidate-", dir="/tmp") as temp:
             output = pathlib.Path(temp) / "candidate"
             result = subprocess.run(
-                [sys.executable, str(PACKAGE_SCRIPT), "1.0.50", str(output), "--candidate"],
+                [sys.executable, str(PACKAGE_SCRIPT), candidate_version, str(output), "--candidate"],
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
@@ -41,7 +48,7 @@ class PackageReleasePreconditionTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             candidate = json.loads((output / "candidate.json").read_text(encoding="utf-8"))
-            self.assertEqual(candidate["version"], "1.0.50")
+            self.assertEqual(candidate["version"], candidate_version)
             self.assertTrue(candidate["candidate"])
             self.assertTrue((output / candidate["installer"]).is_file())
             self.assertFalse((output / "miura-panel-update-manifest.json").exists())
@@ -52,7 +59,7 @@ class PackageReleasePreconditionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="miura-package-candidate-invalid-", dir="/tmp") as temp:
             output = pathlib.Path(temp) / "output"
             result = subprocess.run(
-                [sys.executable, str(PACKAGE_SCRIPT), "1.0.48", str(output), "--candidate"],
+                [sys.executable, str(PACKAGE_SCRIPT), "0.0.1", str(output), "--candidate"],
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
@@ -64,7 +71,7 @@ class PackageReleasePreconditionTests(unittest.TestCase):
             inside = ROOT / "candidate-output-test"
             try:
                 result = subprocess.run(
-                    [sys.executable, str(PACKAGE_SCRIPT), "1.0.50", str(inside), "--candidate"],
+                    [sys.executable, str(PACKAGE_SCRIPT), next_candidate_version(), str(inside), "--candidate"],
                     cwd=ROOT,
                     capture_output=True,
                     text=True,

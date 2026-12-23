@@ -2,7 +2,9 @@
 
 Miura Panel presenta información del sistema mediante HTTP de solo lectura y permite configurar el acceso administrativo mediante HTTPS autenticado.
 
-## v1.0.49
+## v1.0.50
+
+Corrige regresiones detectadas al desplegar v1.0.49: la captura y rollback de la unidad systemd plantilla `server-dashboard-admin-update-trigger@.service`, la conservación del grupo `sep-fleet` en el receptor SSH de flota, la carga del actualizador actual en el gestor de flota y los enlaces de ayuda/novedades a la web oficial. Mantiene las garantías de v1.0.49.
 
 Refuerza la validación del instalador, las actualizaciones y el rollback, preservando la configuración y el estado de servicios/timers. La actualización y comprobación manual requieren HTTPS con sesión administradora; el panel observa progreso/reconexión y evita recargas completas.
 
@@ -13,10 +15,10 @@ Si habilitas HTTPS, el mismo asistente crea la cuenta administradora, configura 
 Verifica y ejecuta el instalador autocontenido publicado:
 
 ```sh
-curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.49/install-spanish-empire-panel-v1.0.49.sh
-curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.49/install-spanish-empire-panel-v1.0.49.sh.sha256
-sha256sum -c install-spanish-empire-panel-v1.0.49.sh.sha256
-sudo bash install-spanish-empire-panel-v1.0.49.sh --normal
+curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.50/install-spanish-empire-panel-v1.0.50.sh
+curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.50/install-spanish-empire-panel-v1.0.50.sh.sha256
+sha256sum -c install-spanish-empire-panel-v1.0.50.sh.sha256
+sudo bash install-spanish-empire-panel-v1.0.50.sh --normal
 ```
 
 La administración puede omitirse y configurarse más adelante desde consola con `sudo miura-panel-admin-setup`. Sin una terminal interactiva, el instalador no solicita credenciales ni activa HTTPS; la vista HTTP mantiene el modo de solo lectura.
@@ -30,7 +32,7 @@ Las actualizaciones no repiten el asistente ni vuelven a pedir credenciales. Con
 Para instalar en un prefijo temporal sin iniciar servicios del anfitrión:
 
 ```sh
-MIURA_ROOT_PREFIX=/tmp/miura-test-root bash dist/install-spanish-empire-panel-v1.0.49.sh --normal
+MIURA_ROOT_PREFIX=/tmp/miura-test-root bash dist/install-spanish-empire-panel-v1.0.50.sh --normal
 ```
 
 En ese modo, el instalador usa `systemctl --root` solo para preparar enlaces de arranque bajo el prefijo. No arranca ni modifica el gestor systemd del anfitrión.

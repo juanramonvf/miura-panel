@@ -22,6 +22,8 @@ KEY = STATE / 'id_ed25519'
 KNOWN = STATE / 'known_hosts'
 LOCK = STATE / 'job.lock'
 SSH = '/usr/bin/ssh'
+UPDATER = Path('/usr/local/sbin/spanish-empire-panel-update')
+LEGACY_UPDATER = Path('/var/www/server-dashboard/update.py')
 
 
 def safe_target(t):
@@ -110,7 +112,9 @@ def latest_local():
     # Misma fuente HTTPS y validaciones que el actualizador oficial, incluso
     # cuando el administrador ha configurado un manifiesto distinto.
     import importlib.util
-    source='/var/www/server-dashboard/update.py'
+    source = next((str(path) for path in (UPDATER, LEGACY_UPDATER) if path.is_file()), None)
+    if source is None:
+        raise ValueError('No se encuentra el actualizador local de Miura Panel')
     spec=importlib.util.spec_from_file_location('sep_updater',source)
     # El actualizador no termina en .py: cargar como código Python verificado.
     from importlib.machinery import SourceFileLoader
