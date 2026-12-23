@@ -7,6 +7,7 @@
 - Las instalaciones antiguas cuyo listener HTTP estaba limitado a loopback reciben una allowlist explícita `127.0.0.0/8` durante la actualización. Los listeners no loopback sin allowlist siguen fallando cerrados y nunca se amplían redes ni permisos de flota automáticamente.
 - El desinstalador deja de pasar nombres de plantilla a `systemctl disable --now` y detiene únicamente instancias reales del disparador.
 - La migración de la unidad administrativa conserva también ACL y atributos extendidos.
+- La recuperación automática ante un fallo posterior a la actualización de configuración ya no sobrescribe el archivo restaurado con la copia auxiliar 0600; conserva contenido, modo, ACL y atributos extendidos originales.
 - Añade regresiones automatizadas para unidades ausentes, opcionales, estáticas, activas, deshabilitadas y enmascaradas, conservación de metadatos completos, actualización interrumpida y rollback desde instaladores históricos.
 
 ## Seguridad y compatibilidad

@@ -1524,14 +1524,17 @@ chmod 0750 "$STAGE"
 INSTALL_STARTED=1
 cleanup() {
   local status=$?
+  local rollback_ok=0
   trap - EXIT
   if ((status != 0 && INSTALL_STARTED)); then
     if ! MIURA_ROOT_PREFIX="$ROOT_PREFIX" bash "${BASH_SOURCE[0]}" --rollback "$BACKUP" >&2; then
       printf 'ERROR: falló también el rollback automático; copia preservada en %s\n' "$BACKUP" >&2
+    else
+      rollback_ok=1
     fi
     if ((CONF_CREATED)); then
       rm -f "$CONF"
-    elif ((CONF_MODIFIED)) && [[ -f "$BACKUP/server-dashboard.conf" ]]; then
+    elif ((CONF_MODIFIED && rollback_ok == 0)) && [[ -f "$BACKUP/server-dashboard.conf" ]]; then
       CONF_RESTORE="$(mktemp "$(dirname "$CONF")/.server-dashboard.conf.restore.XXXXXX")"
       cp -p "$BACKUP/server-dashboard.conf" "$CONF_RESTORE"
       mv -fT "$CONF_RESTORE" "$CONF"

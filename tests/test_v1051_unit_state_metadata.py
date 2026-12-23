@@ -366,9 +366,14 @@ class InstallerV1051CompatibilityTests(unittest.TestCase):
             prefix = pathlib.Path(temp) / "root"
             self.run_installer(legacy, prefix, "--demo")
             receiver = prefix / "usr/local/sbin/spanish-empire-panel-fleet-receiver"
+            conf = prefix / "etc/server-dashboard.conf"
             os.setxattr(receiver, "user.miura_fixture", b"preserved")
             acl = posix_acl_bytes()
             os.setxattr(receiver, "system.posix_acl_access", acl)
+            os.setxattr(conf, "user.miura_conf_fixture", b"config-preserved")
+            os.setxattr(conf, "system.posix_acl_access", acl)
+            before_conf = conf.read_bytes()
+            before_conf_mode = conf.stat().st_mode & 0o7777
             before_mode = receiver.stat().st_mode & 0o7777
             self.assertEqual(receiver.stat().st_mode & 0o7777, before_mode)
 
@@ -380,6 +385,36 @@ class InstallerV1051CompatibilityTests(unittest.TestCase):
             self.assertEqual(receiver.stat().st_mode & 0o7777, before_mode)
             self.assertEqual(os.getxattr(receiver, "user.miura_fixture"), b"preserved")
             self.assertEqual(os.getxattr(receiver, "system.posix_acl_access"), acl)
+            self.assertEqual(conf.read_bytes(), before_conf)
+            self.assertEqual(conf.stat().st_mode & 0o7777, before_conf_mode)
+            self.assertEqual(os.getxattr(conf, "user.miura_conf_fixture"), b"config-preserved")
+            self.assertEqual(os.getxattr(conf, "system.posix_acl_access"), acl)
+
+    def test_failure_after_config_update_does_not_clobber_restored_config_metadata(self):
+        legacy = ROOT / "dist/install-spanish-empire-panel-v1.0.43.sh"
+        self.assertTrue(legacy.is_file())
+        with tempfile.TemporaryDirectory(prefix="miura-v1051-config-cleanup-") as temp:
+            prefix = pathlib.Path(temp) / "root"
+            self.run_installer(legacy, prefix, "--demo")
+            conf = prefix / "etc/server-dashboard.conf"
+            acl = posix_acl_bytes()
+            os.setxattr(conf, "user.miura_conf_fixture", b"config-preserved")
+            os.setxattr(conf, "system.posix_acl_access", acl)
+            before_conf = conf.read_bytes()
+            before_conf_mode = conf.stat().st_mode & 0o7777
+            # A foreign unit conflict is detected after the configuration
+            # update step, exercising the automatic rollback cleanup path.
+            trigger = prefix / "etc/systemd/system/server-dashboard-admin-update-trigger.socket"
+            trigger.write_text("[Unit]\nDescription=foreign conflict fixture\n", encoding="utf-8")
+            trigger.chmod(0o644)
+            result = self.run_installer(self.installer(), prefix, "--upgrade", ok=False)
+            self.assertIn("colisión ajena", result.stderr)
+            self.assertEqual(conf.read_bytes(), before_conf)
+            self.assertEqual(conf.stat().st_mode & 0o7777, before_conf_mode)
+            self.assertEqual(os.getxattr(conf, "user.miura_conf_fixture"), b"config-preserved")
+            self.assertEqual(os.getxattr(conf, "system.posix_acl_access"), acl)
+            self.assertEqual(json.loads((prefix / "var/www/server-dashboard/version.json").read_text())["version"],
+                             "1.0.43")
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@
 - Las instalaciones antiguas con listener limitado a loopback reciben una allowlist explícita `127.0.0.0/8` durante la actualización; los listeners no loopback sin allowlist siguen fallando cerrados sin ampliar redes.
 - El desinstalador deja de pasar nombres de plantilla a `systemctl disable --now`; detiene solo instancias reales del disparador.
 - La migración de unidades de administración conserva también ACL y atributos extendidos.
+- El cleanup de un rollback automático ya exitoso deja de sobrescribir `/etc/server-dashboard.conf` con la copia auxiliar 0600, conservando contenido, modo, ACL y xattrs restaurados.
 - Regresiones automatizadas para unidades ausentes/opcionales/estáticas/enmascaradas, metadatos completos, actualización interrumpida y rollback desde instaladores históricos.
 
 ## v1.0.50
