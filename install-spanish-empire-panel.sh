@@ -2067,11 +2067,17 @@ if [[ -z "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
   fi
   mkdir -p /var/lib/server-dashboard
   /usr/bin/python3 - "$DOCKER_UPDATER_ON" <<'PYDOCKERSTATUS'
-import os, stat, sys, tempfile
+import os, pwd, stat, sys, tempfile
 value = sys.argv[1]
 directory = '/var/lib/miura-panel-status'
 path = os.path.join(directory, 'docker-updater-enabled')
 tmp = None
+uid = gid = 0
+try:
+    account = pwd.getpwnam('sep-fleet')
+    uid, gid = account.pw_uid, account.pw_gid
+except KeyError:
+    pass
 try:
     try:
         st = os.lstat(directory)
@@ -2092,8 +2098,8 @@ try:
         handle.write(value + '\n')
         handle.flush()
         os.fsync(handle.fileno())
-    os.chown(tmp, 0, 0)
-    os.chmod(tmp, 0o644)
+    os.chown(tmp, uid, gid)
+    os.chmod(tmp, 0o600)
     os.replace(tmp, path)
     tmp = None
 except OSError:

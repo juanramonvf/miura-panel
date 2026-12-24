@@ -27,7 +27,6 @@ DATA_FILE = WEB_DIR / "data.json"
 HISTORY_FILE = WEB_DIR / "history.json"
 REPORT_FILE = STATE_DIR / "report.txt"
 DOCKER_UPDATER_STATUS = Path("/var/lib/miura-panel-status/docker-updater-enabled")
-STATUS_FILE_MODE = stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH
 try:
     READ_GID = grp.getgrnam("server-dashboard-read").gr_gid
 except KeyError:
@@ -332,7 +331,7 @@ def vpn_addresses():
 def _atomic_write(path, data, mode=WEB_FILE_MODE, gid=None, owner_uid=0):
     path.parent.mkdir(parents=True, exist_ok=True)
     owner_gid = READ_GID if gid is None else gid
-    target_mode = mode if mode in (WEB_FILE_MODE, PRIVATE_FILE_MODE, STATUS_FILE_MODE) else PRIVATE_FILE_MODE
+    target_mode = WEB_FILE_MODE if mode == WEB_FILE_MODE else PRIVATE_FILE_MODE
     delay = 0.15
     for attempt in range(6):
         tmp = None
@@ -371,7 +370,11 @@ def atomic_text(path, text, mode=WEB_FILE_MODE, gid=None, owner_uid=0):
 
 
 def docker_status_target():
-    return DOCKER_UPDATER_STATUS, 0, 0
+    try:
+        account = pwd.getpwnam("sep-fleet")
+    except KeyError:
+        return DOCKER_UPDATER_STATUS, 0, 0
+    return DOCKER_UPDATER_STATUS, account.pw_uid, account.pw_gid
 
 
 def human_bytes(n):
@@ -746,7 +749,7 @@ def main():
         atomic_text(
             status_path,
             "1\n" if DASHBOARD_DOCKER_UPDATER else "0\n",
-            mode=STATUS_FILE_MODE, gid=status_gid, owner_uid=status_uid,
+            mode=PRIVATE_FILE_MODE, gid=status_gid, owner_uid=status_uid,
         )
     except OSError as exc:
         print(f"Aviso: no se pudo actualizar el estado Docker local: {exc}", file=sys.stderr)

@@ -68,7 +68,7 @@ def _systemctl(*args, check=True, timeout=60):
     return result
 
 
-def _write_public_status(path, content, owner_uid=0, owner_gid=0, mode=0o600):
+def _write_public_status(path, content, owner_uid=0, owner_gid=0):
     path = Path(path)
     if path.is_symlink():
         die(f'El indicador de estado {path} es un enlace simbólico; no se modifica.')
@@ -87,14 +87,19 @@ def _write_public_status(path, content, owner_uid=0, owner_gid=0, mode=0o600):
             handle.flush()
             os.fsync(handle.fileno())
         os.chown(tmp, owner_uid, owner_gid)
-        os.chmod(tmp, mode)
+        os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     except OSError as exc:
         die(f'No se pudo actualizar {path}: {exc}')
 
 
 def _write_updater_status(content):
-    _write_public_status(DOCKER_UPDATER_STATUS, content, 0, 0, mode=0o644)
+    try:
+        account = pwd.getpwnam(SERVICE_ACCOUNT)
+        owner_uid, owner_gid = account.pw_uid, account.pw_gid
+    except KeyError:
+        owner_uid, owner_gid = 0, 0
+    _write_public_status(DOCKER_UPDATER_STATUS, content, owner_uid, owner_gid)
 
 
 def _ensure_receiver_for_account(account):
@@ -105,7 +110,6 @@ def _ensure_receiver_for_account(account):
     if info.st_uid != 0:
         die('El receptor de flota no pertenece a root; revisión manual necesaria.')
     os.chown(receiver, 0, account.pw_gid)
-    os.chmod(receiver, 0o750)
 
 
 def _updater_flag_enabled(text):

@@ -404,11 +404,14 @@ class ProbeStateTests(unittest.TestCase):
         self.assertEqual(action.WEB_GROUP, "server-dashboard-read")
         with tempfile.TemporaryDirectory() as temp:
             target = pathlib.Path(temp) / "docker-updater-enabled"
+            account = SimpleNamespace(pw_uid=1111, pw_gid=2222)
             with patch.object(fleet, "DOCKER_UPDATER_STATUS", target), \
-                    patch.object(fleet.os, "chown", return_value=None):
+                    patch.object(fleet.pwd, "getpwnam", return_value=account), \
+                    patch.object(fleet.os, "chown") as chown:
                 fleet._write_updater_status("1\n")
+            chown.assert_called_with(target.with_name(target.name + ".tmp"), 1111, 2222)
             self.assertEqual(target.read_text(encoding="utf-8"), "1\n")
-            self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
 
     def test_allow_secures_receiver_group_without_changing_other_credentials(self):
         account = SimpleNamespace(pw_gid=12345)
@@ -420,11 +423,9 @@ class ProbeStateTests(unittest.TestCase):
                     patch.object(fleet.Path, "is_file", return_value=True), \
                     patch.object(fleet.Path, "lstat",
                                  return_value=SimpleNamespace(st_uid=0)), \
-                    patch.object(fleet.os, "chown") as chown, \
-                    patch.object(fleet.os, "chmod") as chmod:
+                    patch.object(fleet.os, "chown") as chown:
                 fleet._ensure_receiver_for_account(account)
             chown.assert_called_once_with(receiver_path, 0, 12345)
-            chmod.assert_called_once_with(receiver_path, 0o750)
 
     def test_probe_distinguishes_disabled_permission_and_remote_authorization(self):
         with tempfile.TemporaryDirectory() as temp:
