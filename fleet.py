@@ -28,7 +28,7 @@ SUDOERS = Path('/etc/sudoers.d/spanish-empire-panel-fleet')
 DOCKER_SUDO = Path('/etc/sudoers.d/miura-panel-fleet-docker')
 DOCKER_MARK = Path('/etc/spanish-empire-panel/fleet-docker-enabled')
 DOCKER_STATUS_MARK = Path('/var/lib/server-dashboard/fleet-docker-enabled')
-DOCKER_UPDATER_STATUS = Path('/var/lib/server-dashboard/docker-updater-enabled')
+DOCKER_UPDATER_STATUS = Path('/var/lib/miura-panel-status/docker-updater-enabled')
 CONFIG_FILE = Path('/etc/server-dashboard.conf')
 DOCKER_ACTION_UNIT = 'server-dashboard-docker-action.service'
 DOCKER_UPDATES_UNIT = 'server-dashboard-docker-updates.service'
@@ -68,14 +68,16 @@ def _systemctl(*args, check=True, timeout=60):
     return result
 
 
-def _write_public_status(path, content, owner_uid=0, owner_gid=0):
+def _write_public_status(path, content, owner_uid=0, owner_gid=0, mode=0o600):
     path = Path(path)
     if path.is_symlink():
         die(f'El indicador de estado {path} es un enlace simbólico; no se modifica.')
     try:
         if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
             die(f'El indicador de estado {path} no es un archivo regular exclusivo.')
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o711)
+        if path.parent.is_symlink():
+            die(f'El directorio del indicador de estado {path.parent} es un enlace simbólico; no se modifica.')
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
         tmp = path.with_name(path.name + '.tmp')
         if tmp.is_symlink():
             die(f'Archivo temporal de estado no seguro: {tmp}')
@@ -85,31 +87,25 @@ def _write_public_status(path, content, owner_uid=0, owner_gid=0):
             handle.flush()
             os.fsync(handle.fileno())
         os.chown(tmp, owner_uid, owner_gid)
-        os.chmod(tmp, 0o600)
+        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except OSError as exc:
         die(f'No se pudo actualizar {path}: {exc}')
 
 
-def docker_updater_status_target():
-    try:
-        account = pwd.getpwnam('sep-fleet')
-    except KeyError:
-        return DOCKER_UPDATER_STATUS, 0, 0
-    return (
-        Path(account.pw_dir) / '.miura-status' / 'docker-updater-enabled',
-        account.pw_uid,
-        account.pw_gid,
-    )
-
-
 def _write_updater_status(content):
-    path, owner_uid, owner_gid = docker_updater_status_target()
-    if owner_uid != 0:
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chown(path.parent, owner_uid, owner_gid)
-        os.chmod(path.parent, 0o700)
-    _write_public_status(path, content, owner_uid, owner_gid)
+    _write_public_status(DOCKER_UPDATER_STATUS, content, 0, 0, mode=0o644)
+
+
+def _ensure_receiver_for_account(account):
+    receiver = Path(RECEIVER)
+    if receiver.is_symlink() or not receiver.is_file():
+        die('Falta el receptor de flota de Miura Panel o no es un archivo regular.')
+    info = receiver.lstat()
+    if info.st_uid != 0:
+        die('El receptor de flota no pertenece a root; revisión manual necesaria.')
+    os.chown(receiver, 0, account.pw_gid)
+    os.chmod(receiver, 0o750)
 
 
 def _updater_flag_enabled(text):
@@ -355,6 +351,9 @@ def allow(pub):
         die('No existe visudo. Instala/configura sudo antes de autorizar conexiones.')
     if not shutil.which('sshd') and not Path('/usr/sbin/sshd').exists():
         die('No hay OpenSSH Server. SEP no lo instala ni abre puertos automáticamente.')
+    receiver = Path(RECEIVER)
+    if receiver.is_symlink() or not receiver.is_file() or receiver.lstat().st_uid != 0:
+        die('Falta el receptor de flota de Miura Panel o no es un archivo root regular.')
     try:
         account = pwd.getpwnam(SERVICE_ACCOUNT)
         if not MARKER.is_file() or MARKER.read_text().strip() != str(account.pw_uid):
@@ -388,6 +387,8 @@ def allow(pub):
             f.write(line)
     os.chown(authorized, account.pw_uid, account.pw_gid)
     os.chmod(authorized, 0o600)
+    _ensure_receiver_for_account(account)
+    _write_updater_status('1\n' if _read_updater_flag() else '0\n')
     sudoers_content = (
         '# SEP: cuenta SSH restringida; sin shell remota libre ni privilegios generales.\n'
         'Defaults:sep-fleet !requiretty\n'

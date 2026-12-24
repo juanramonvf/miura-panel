@@ -10,7 +10,7 @@ from pathlib import Path
 UPDATER = '/usr/local/sbin/spanish-empire-panel-update'
 DOCKER = '/usr/local/sbin/miura-panel-fleet-docker'
 CONFIG = Path('/etc/server-dashboard.conf')
-UPDATER_STATUS = Path('/var/lib/sep-fleet/.miura-status/docker-updater-enabled')
+UPDATER_STATUS = Path('/var/lib/miura-panel-status/docker-updater-enabled')
 LEGACY_UPDATER_STATUS = Path('/var/lib/server-dashboard/docker-updater-enabled')
 REMOTE_STATUS = Path('/var/lib/server-dashboard/fleet-docker-enabled')
 

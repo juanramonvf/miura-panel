@@ -102,7 +102,7 @@ class WebServicePermissionTests(unittest.TestCase):
             self.fail(f"{installer.name} {args} falló:\n{result.stdout}\n{result.stderr}")
         return result
 
-    def assert_service_contract(self, prefix):
+    def assert_service_contract(self, prefix, modern_collector=True):
         live = prefix / LIVE_REL
         self.assertTrue(live.is_file() and not live.is_symlink())
         self.assertEqual(live.stat().st_mode & 0o777, 0o750)
@@ -157,8 +157,12 @@ class WebServicePermissionTests(unittest.TestCase):
         self.assertIn("ProtectSystem=strict\n", collector)
         collector_writes = [line.split("=", 1)[1] for line in collector.splitlines()
                             if line.startswith("ReadWritePaths=")]
-        self.assertEqual(collector_writes,
-                         ["/var/lib/server-dashboard /var/www/server-dashboard"])
+        expected_collector = (
+            "/var/lib/server-dashboard /var/www/server-dashboard -/var/lib/miura-panel-status"
+            if modern_collector else
+            "/var/lib/server-dashboard /var/www/server-dashboard"
+        )
+        self.assertEqual(collector_writes, [expected_collector])
 
     def assert_admin_preferences_dropin(self, prefix, expected):
         dropin_dir = (prefix / ADMIN_UNIT_REL).parent / (ADMIN_UNIT_REL.name + ".d")
@@ -381,7 +385,7 @@ class WebServicePermissionTests(unittest.TestCase):
             self.run_installer(INSTALLER, prefix, "--rollback")
             self.assertEqual(admin_unit.read_text(encoding="utf-8"), original)
             self.assert_admin_preferences_dropin(prefix, expected=True)
-            self.assert_service_contract(prefix)
+            self.assert_service_contract(prefix, modern_collector=False)
 
     @unittest.skipUnless(ROOT_PERMISSION_TESTS,
                          "requiere UID 0 para probar rutas gestionadas en un prefijo aislado")
@@ -493,7 +497,7 @@ class WebServicePermissionTests(unittest.TestCase):
             self.assertEqual(read_as_service.returncode, 0, read_as_service.stderr)
             self.assertIn("Stored before upgrade", read_as_service.stdout)
             self.run_installer(INSTALLER, prefix, "--rollback")
-            self.assert_service_contract(prefix)
+            self.assert_service_contract(prefix, modern_collector=False)
             self.assertEqual(json.loads((prefix / WEB_REL / "version.json").read_text())["version"], old_version)
             self.assertEqual(json.loads(old_ui.read_text())["servers"][0]["label"], "Stored before upgrade")
             os.chown(temp, pwd.getpwnam("nobody").pw_uid, read_group_gid())

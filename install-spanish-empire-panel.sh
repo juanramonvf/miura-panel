@@ -1289,6 +1289,8 @@ for file in "${FILES[@]}"; do [[ -f "$SCRIPT_DIR/$file" ]] || fail "Falta archiv
 PY_FILES=(collect.py live.py admin-web.py admin-setup.py admin-update-trigger.py admin-fleet.py fleet.py fleet-docker.py fleet-receiver.py docker-action.py docker-updates.py update.py miura-uninstall.py network_access.py upgrade_state.py)
 for file in "${PY_FILES[@]}"; do [[ -f "$SCRIPT_DIR/$file" ]] || fail "Falta archivo de aplicación: $file"; done
 mkdir -p "$BACKUPS" "$WEB" "$BIN" "$STATE"
+mkdir -p "$(root_path var/lib/miura-panel-status)"
+chmod 0755 "$(root_path var/lib/miura-panel-status)"
 ADMIN_STATE="$(root_path "$ADMIN_STATE_REL")"
 if [[ -z "$ROOT_PREFIX" ]]; then
   if [[ -e "$ADMIN_STATE" && -L "$ADMIN_STATE" ]]; then fail 'El estado administrativo no puede ser un enlace simbólico'; fi
@@ -1810,7 +1812,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/server-dashboard /var/www/server-dashboard
+ReadWritePaths=/var/lib/server-dashboard /var/www/server-dashboard -/var/lib/miura-panel-status
 EOF
 cat > "$(root_path etc/systemd/system/server-dashboard-collector.timer)" <<'EOF'
 [Unit]
@@ -2065,34 +2067,35 @@ if [[ -z "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
   fi
   mkdir -p /var/lib/server-dashboard
   /usr/bin/python3 - "$DOCKER_UPDATER_ON" <<'PYDOCKERSTATUS'
-import os, pwd, sys, tempfile
+import os, stat, sys, tempfile
 value = sys.argv[1]
-path = '/var/lib/server-dashboard/docker-updater-enabled'
-uid = gid = 0
-try:
-    account = pwd.getpwnam('sep-fleet')
-    path = os.path.join(account.pw_dir, '.miura-status', 'docker-updater-enabled')
-    uid = account.pw_uid
-    gid = account.pw_gid
-except KeyError:
-    pass
-directory = os.path.dirname(path)
+directory = '/var/lib/miura-panel-status'
+path = os.path.join(directory, 'docker-updater-enabled')
 tmp = None
 try:
-    if uid:
-        os.makedirs(directory, mode=0o700, exist_ok=True)
-        os.chown(directory, uid, gid)
-        os.chmod(directory, 0o700)
-    else:
-        os.makedirs(directory, exist_ok=True)
+    try:
+        st = os.lstat(directory)
+    except FileNotFoundError:
+        os.mkdir(directory, 0o755)
+        st = os.lstat(directory)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        raise OSError('directorio de estado Docker inseguro')
+    os.chmod(directory, 0o755)
+    try:
+        existing = os.lstat(path)
+    except FileNotFoundError:
+        existing = None
+    if existing is not None and (not stat.S_ISREG(existing.st_mode) or existing.st_nlink != 1):
+        raise OSError('indicador de estado Docker no es un archivo regular')
     fd, tmp = tempfile.mkstemp(prefix='.docker-updater.', dir=directory)
     with os.fdopen(fd, 'w', encoding='utf-8') as handle:
         handle.write(value + '\n')
         handle.flush()
         os.fsync(handle.fileno())
-    os.chown(tmp, uid, gid)
-    os.chmod(tmp, 0o600)
+    os.chown(tmp, 0, 0)
+    os.chmod(tmp, 0o644)
     os.replace(tmp, path)
+    tmp = None
 except OSError:
     if tmp:
         try:

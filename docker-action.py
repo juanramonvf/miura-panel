@@ -26,7 +26,9 @@ HEALTH_TIMEOUT_DEFAULT = 180
 BACKUP_STRATEGIES = ("sqlite", "postgres", "mariadb", "none")
 
 DOCKER_BIN = shutil.which("docker") or "/usr/bin/docker"
-WEB_GROUP = "server-dashboard"
+WEB_GROUP = "server-dashboard-read"
+PROJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}\Z")
+SERVICE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 
 CONFIG_FILE = Path("/etc/server-dashboard.conf")
 
@@ -168,9 +170,13 @@ def _validate_backup_spec(name, spec):
         spec["path"] = str(src)
         return strategy, spec
     if strategy in ("postgres", "mariadb"):
-        if not isinstance(spec.get("database"), str) or not spec["database"]:
+        if not isinstance(spec.get("database"), str) or not re.fullmatch(
+            r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", spec["database"]
+        ):
             raise RuntimeError(f"La estrategia {strategy} de {name} requiere database")
-        if not isinstance(spec.get("user"), str) or not spec["user"]:
+        if not isinstance(spec.get("user"), str) or not re.fullmatch(
+            r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", spec["user"]
+        ):
             raise RuntimeError(f"La estrategia {strategy} de {name} requiere user")
         password_env = spec.get("password_env")
         if password_env is not None and (
@@ -467,6 +473,8 @@ def compose_info(name):
     running = bool((j.get("State") or {}).get("Running"))
     if not project or not service or not workdir:
         raise RuntimeError(f"{name}: no está gestionado por Docker Compose")
+    if not PROJECT_RE.fullmatch(project) or not SERVICE_RE.fullmatch(service):
+        raise RuntimeError(f"{name}: proyecto o servicio Compose inválido")
     # Portainer y otros gestores pueden no publicar config_files en Docker.
     # Nunca invocar docker compose sin el fichero exacto autorizado.
     if not config_raw:
@@ -478,6 +486,16 @@ def compose_info(name):
             f"{name}: directorio Compose no permitido: {wd} "
             f"(rutas autorizadas: {allowed})"
         )
+    dotenv = wd / ".env"
+    if dotenv.is_symlink():
+        raise RuntimeError(f"{name}: .env del proyecto no puede ser un enlace simbólico")
+    if dotenv.exists():
+        if not dotenv.is_file():
+            raise RuntimeError(f"{name}: .env del proyecto no es un archivo regular")
+        try:
+            dotenv.resolve(strict=True).relative_to(wd)
+        except (OSError, ValueError):
+            raise RuntimeError(f"{name}: .env del proyecto queda fuera del directorio Compose")
     files = []
     for raw in config_raw.split(",") if config_raw else []:
         raw = raw.strip()
@@ -487,7 +505,9 @@ def compose_info(name):
         if not p.is_absolute():
             p = wd / p
         p = p.resolve()
-        if not str(p).startswith(str(wd) + os.sep):
+        try:
+            p.relative_to(wd)
+        except ValueError:
             raise RuntimeError(f"{name}: compose file fuera del proyecto: {p}")
         if not p.is_file():
             raise RuntimeError(f"{name}: no existe {p}")
@@ -632,9 +652,11 @@ def rewrite_compose_tag(info, row, job_id):
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     bdir = COMPOSE_BACKUPS / stamp / info["project"]
-    bdir.mkdir(parents=True, exist_ok=True)
+    bdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(bdir, 0o700)
     backup = bdir / path.name
     shutil.copy2(path, backup)
+    os.chmod(backup, 0o600)
     original = "".join(lines)
     lines[idx] = f"{m.group(1)}{m.group(2)}{new_value}{m.group(4)}{m.group(5)}"
     path.write_text("".join(lines), encoding="utf-8")

@@ -8,6 +8,7 @@
 - Actualizaciones con backup previo obligatorio y verificable: estrategias `sqlite`, `postgres`, `mariadb` y `none` (con confirmación explícita), manifiesto SHA-256, comprobación de espacio y bloqueo claro si no hay estrategia fiable. No se restauran datos automáticamente sin garantía.
 - Detección de cambios mayores, imágenes republicadas bajo la misma etiqueta, digest fijados, configuraciones variables y contenedores detenidos. Orden por dependencias Compose, una sola operación simultánea, healthchecks con espera acotada, rollback de compose/imagen/estado y resultados por operación.
 - `docker-probe` distingue actualizador desactivado, falta de autorización remota, permisos insuficientes, componentes ausentes, Docker ausente y errores del broker; nuevos comandos `docker-local-enable`/`docker-local-disable` y marcadores legibles para el receptor.
+- Correcciones de auditoría real: socket `root:server-dashboard-read`, receptor `root:sep-fleet 0750` al ejecutar `allow`, indicador de estado root-owned `0644` en `/var/lib/miura-panel-status/` y rechazo de `.env` simbólico, etiquetas Compose inválidas, rutas fuera de raíz e identificadores de base de datos con prefijo de opción.
 - Mensaje del instalador sobre HTTPS administrativo corregido para reflejar el servicio real; diagnóstico claro de bind/allowlist y ayuda contextual de backups, migraciones, rollback y Docker remoto.
 
 ## v1.0.51

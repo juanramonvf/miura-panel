@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -28,6 +29,7 @@ updates = load_module("miura_docker_updates", "docker-updates.py")
 action = load_module("miura_docker_action", "docker-action.py")
 receiver = load_module("miura_fleet_receiver", "fleet-receiver.py")
 fleet = load_module("miura_fleet", "fleet.py")
+gateway = load_module("miura_fleet_docker", "fleet-docker.py")
 
 
 class VersionClassificationTests(unittest.TestCase):
@@ -215,8 +217,91 @@ class ComposeEnvironmentTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "environment_file fuera de rutas"):
                     action.compose_info("demo")
 
+    def test_compose_rejects_invalid_project_or_service_and_dotenv_symlink(self):
+        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as outside:
+            base = pathlib.Path(temp)
+            project = base / "project"
+            project.mkdir()
+            config = base / "server-dashboard.conf"
+            config.write_text(f'DASHBOARD_COMPOSE_ROOTS="{base}"\n', encoding="utf-8")
+            compose = project / "compose.yaml"
+            compose.write_text("services:\n  demo:\n    image: example/demo:1\n", encoding="utf-8")
+            labels = {
+                "com.docker.compose.project": "demo",
+                "com.docker.compose.service": "demo",
+                "com.docker.compose.project.working_dir": str(project),
+                "com.docker.compose.project.config_files": str(compose),
+            }
+            inspect = {"Config": {"Image": "example/demo:1", "Labels": labels},
+                       "State": {"Running": True}}
+            with patch.object(action, "CONFIG_FILE", config), \
+                    patch.object(action, "docker_inspect", return_value=inspect):
+                for key, bad in (("com.docker.compose.project", "../escape"),
+                                 ("com.docker.compose.service", "demo;id")):
+                    bad_labels = dict(labels)
+                    bad_labels[key] = bad
+                    bad_inspect = {"Config": {"Image": "example/demo:1", "Labels": bad_labels},
+                                   "State": {"Running": True}}
+                    with patch.object(action, "docker_inspect", return_value=bad_inspect):
+                        with self.assertRaisesRegex(RuntimeError, "proyecto o servicio Compose inválido"):
+                            action.compose_info("demo")
+                secret = pathlib.Path(outside) / "secret.env"
+                secret.write_text("TOKEN=secret\n", encoding="utf-8")
+                (project / ".env").symlink_to(secret)
+                with self.assertRaisesRegex(RuntimeError, "enlace simbólico"):
+                    action.compose_info("demo")
+                (project / ".env").unlink()
+                external = pathlib.Path(outside) / "external-compose.yml"
+                external.write_text("services:\n  demo:\n    image: example/demo:1\n", encoding="utf-8")
+                compose.unlink()
+                compose.symlink_to(external)
+                with self.assertRaisesRegex(RuntimeError, "compose file fuera del proyecto"):
+                    action.compose_info("demo")
+
+    def test_external_env_file_symlink_outside_allowed_roots_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as outside:
+            base = pathlib.Path(temp)
+            project = base / "project"
+            project.mkdir()
+            config = base / "server-dashboard.conf"
+            config.write_text(f'DASHBOARD_COMPOSE_ROOTS="{base}"\n', encoding="utf-8")
+            secret = pathlib.Path(outside) / "secret.env"
+            secret.write_text("TOKEN=secret\n", encoding="utf-8")
+            link = base / "linked.env"
+            link.symlink_to(secret)
+            compose = project / "compose.yaml"
+            compose.write_text("services:\n  demo:\n    image: example/demo:1\n", encoding="utf-8")
+            labels = {
+                "com.docker.compose.project": "demo",
+                "com.docker.compose.service": "demo",
+                "com.docker.compose.project.working_dir": str(project),
+                "com.docker.compose.project.config_files": str(compose),
+                "com.docker.compose.project.environment_file": str(link),
+            }
+            inspect = {"Config": {"Image": "example/demo:1", "Labels": labels},
+                       "State": {"Running": True}}
+            with patch.object(action, "CONFIG_FILE", config), \
+                    patch.object(action, "docker_inspect", return_value=inspect):
+                with self.assertRaisesRegex(RuntimeError, "environment_file fuera de rutas"):
+                    action.compose_info("demo")
+
 
 class BackupTests(unittest.TestCase):
+    def test_database_backup_rejects_option_like_identifiers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp)
+            cfg = base / "backups.json"
+            cfg.write_text(json.dumps({"containers": {
+                "demo": {"strategy": "mariadb", "database": "--result-file=/tmp/x",
+                         "user": "dump"}
+            }}), encoding="utf-8")
+            with patch.dict(os.environ, {
+                "MIURA_DOCKER_BACKUP_CONFIG": str(cfg),
+                "MIURA_DOCKER_BACKUP_DIR": str(base / "backups"),
+            }):
+                with self.assertRaisesRegex(RuntimeError, "requiere database"):
+                    action.prepare_update_backup("demo", "jobfixture")
+
     def test_sqlite_backup_is_consistent_and_manifested(self):
         with tempfile.TemporaryDirectory() as temp:
             base = pathlib.Path(temp)
@@ -311,6 +396,36 @@ class HealthTests(unittest.TestCase):
 
 
 class ProbeStateTests(unittest.TestCase):
+    def test_probe_uses_root_owned_nonsecret_indicator_and_existing_read_group(self):
+        expected = pathlib.Path("/var/lib/miura-panel-status/docker-updater-enabled")
+        self.assertEqual(receiver.UPDATER_STATUS, expected)
+        self.assertEqual(gateway.UPDATER_STATUS, expected)
+        self.assertEqual(fleet.DOCKER_UPDATER_STATUS, expected)
+        self.assertEqual(action.WEB_GROUP, "server-dashboard-read")
+        with tempfile.TemporaryDirectory() as temp:
+            target = pathlib.Path(temp) / "docker-updater-enabled"
+            with patch.object(fleet, "DOCKER_UPDATER_STATUS", target), \
+                    patch.object(fleet.os, "chown", return_value=None):
+                fleet._write_updater_status("1\n")
+            self.assertEqual(target.read_text(encoding="utf-8"), "1\n")
+            self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+
+    def test_allow_secures_receiver_group_without_changing_other_credentials(self):
+        account = SimpleNamespace(pw_gid=12345)
+        with tempfile.TemporaryDirectory() as temp:
+            receiver_path = pathlib.Path(temp) / "receiver"
+            receiver_path.write_text("#!/bin/sh\n", encoding="utf-8")
+            with patch.object(fleet, "RECEIVER", str(receiver_path)), \
+                    patch.object(fleet.Path, "is_symlink", return_value=False), \
+                    patch.object(fleet.Path, "is_file", return_value=True), \
+                    patch.object(fleet.Path, "lstat",
+                                 return_value=SimpleNamespace(st_uid=0)), \
+                    patch.object(fleet.os, "chown") as chown, \
+                    patch.object(fleet.os, "chmod") as chmod:
+                fleet._ensure_receiver_for_account(account)
+            chown.assert_called_once_with(receiver_path, 0, 12345)
+            chmod.assert_called_once_with(receiver_path, 0o750)
+
     def test_probe_distinguishes_disabled_permission_and_remote_authorization(self):
         with tempfile.TemporaryDirectory() as temp:
             status = pathlib.Path(temp) / "docker-updater-enabled"
