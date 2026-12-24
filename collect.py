@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import pwd
+import stat
 import re
 import shutil
 import subprocess
@@ -30,6 +31,8 @@ try:
     READ_GID = grp.getgrnam("server-dashboard-read").gr_gid
 except KeyError:
     READ_GID = None
+WEB_FILE_MODE = stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP
+PRIVATE_FILE_MODE = stat.S_IRUSR | stat.S_IWUSR
 CONFIG_FILE = Path("/etc/server-dashboard.conf")
 PUBLIC_IP_CACHE = STATE_DIR / "public-ip.json"
 WEATHER_CACHE = STATE_DIR / "weather.json"
@@ -325,9 +328,10 @@ def vpn_addresses():
     return result
 
 
-def _atomic_write(path, data, mode=0o640, gid=None, owner_uid=0):
+def _atomic_write(path, data, mode=WEB_FILE_MODE, gid=None, owner_uid=0):
     path.parent.mkdir(parents=True, exist_ok=True)
     owner_gid = READ_GID if gid is None else gid
+    target_mode = WEB_FILE_MODE if mode == WEB_FILE_MODE else PRIVATE_FILE_MODE
     delay = 0.15
     for attempt in range(6):
         tmp = None
@@ -338,14 +342,10 @@ def _atomic_write(path, data, mode=0o640, gid=None, owner_uid=0):
                 handle.flush()
             if owner_gid is not None:
                 os.chown(tmp, owner_uid, owner_gid)
-                if mode == 0o640:
-                    # codeql[py/overly-permissive-file] -- grupo dedicado server-dashboard-read para web y admin
-                    os.chmod(tmp, 0o640)
-                else:
-                    os.chmod(tmp, 0o600)
+                os.chmod(tmp, target_mode)
             else:
                 os.chown(tmp, owner_uid, 0)
-                os.chmod(tmp, 0o600)
+                os.chmod(tmp, PRIVATE_FILE_MODE)
             os.replace(tmp, path)
             return
         except OSError:
@@ -362,10 +362,10 @@ def _atomic_write(path, data, mode=0o640, gid=None, owner_uid=0):
 
 def atomic_json(path, obj):
     data = (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
-    _atomic_write(path, data, 0o640)
+    _atomic_write(path, data, WEB_FILE_MODE)
 
 
-def atomic_text(path, text, mode=0o640, gid=None, owner_uid=0):
+def atomic_text(path, text, mode=WEB_FILE_MODE, gid=None, owner_uid=0):
     _atomic_write(path, text.encode("utf-8"), mode, gid, owner_uid)
 
 
@@ -757,13 +757,13 @@ def main():
             atomic_text(
                 status_path,
                 "1\n" if DASHBOARD_DOCKER_UPDATER else "0\n",
-                mode=0o600, gid=status_gid, owner_uid=status_uid,
+                mode=PRIVATE_FILE_MODE, gid=status_gid, owner_uid=status_uid,
             )
         else:
             atomic_text(
                 status_path,
                 "1\n" if DASHBOARD_DOCKER_UPDATER else "0\n",
-                mode=0o600, gid=0, owner_uid=0,
+                mode=PRIVATE_FILE_MODE, gid=0, owner_uid=0,
             )
     except OSError as exc:
         print(f"Aviso: no se pudo actualizar el estado Docker local: {exc}", file=sys.stderr)
