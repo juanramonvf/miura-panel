@@ -68,7 +68,7 @@ def _systemctl(*args, check=True, timeout=60):
     return result
 
 
-def _write_public_status(path, content):
+def _write_public_status(path, content, gid=None):
     path = Path(path)
     if path.is_symlink():
         die(f'El indicador de estado {path} es un enlace simbólico; no se modifica.')
@@ -79,16 +79,36 @@ def _write_public_status(path, content):
         tmp = path.with_name(path.name + '.tmp')
         if tmp.is_symlink():
             die(f'Archivo temporal de estado no seguro: {tmp}')
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8') as handle:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        os.chown(tmp, 0, 0)
-        os.chmod(tmp, 0o644)
+        os.chown(tmp, 0, gid if gid is not None else 0)
+        if gid is not None:
+            os.chmod(tmp, 0o640)
+        else:
+            os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     except OSError as exc:
         die(f'No se pudo actualizar {path}: {exc}')
+
+
+def docker_updater_status_target():
+    try:
+        account = pwd.getpwnam('sep-fleet')
+    except KeyError:
+        return DOCKER_UPDATER_STATUS, None
+    return Path(account.pw_dir) / '.miura-status' / 'docker-updater-enabled', account.pw_gid
+
+
+def _write_updater_status(content):
+    path, gid = docker_updater_status_target()
+    if gid is not None:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+        os.chown(path.parent, 0, gid)
+        os.chmod(path.parent, 0o750)
+    _write_public_status(path, content, gid)
 
 
 def _updater_flag_enabled(text):
@@ -192,7 +212,7 @@ def docker_local_permission(enable):
         old_timer_enabled = _unit_enabled(DOCKER_UPDATES_TIMER)
         try:
             _set_updater_flag(True)
-            _write_public_status(DOCKER_UPDATER_STATUS, '1\n')
+            _write_updater_status('1\n')
             _systemctl('daemon-reload', check=False, timeout=30)
             _systemctl('enable', '--now', DOCKER_ACTION_UNIT)
             _systemctl('enable', '--now', DOCKER_UPDATES_TIMER)
@@ -206,7 +226,7 @@ def docker_local_permission(enable):
         except BaseException as exc:
             try:
                 _set_updater_flag(old_flag)
-                _write_public_status(DOCKER_UPDATER_STATUS, '1\n' if old_flag else '0\n')
+                _write_updater_status('1\n' if old_flag else '0\n')
                 if not old_timer_enabled:
                     _systemctl('disable', '--now', DOCKER_UPDATES_TIMER, check=False)
                 if not old_action_enabled:
@@ -222,7 +242,7 @@ def docker_local_permission(enable):
 
     _remove_remote_permission_files()
     _set_updater_flag(False)
-    _write_public_status(DOCKER_UPDATER_STATUS, '0\n')
+    _write_updater_status('0\n')
     _systemctl('disable', '--now', DOCKER_UPDATES_TIMER, check=False)
     _systemctl('disable', '--now', DOCKER_ACTION_UNIT, check=False)
     _systemctl('stop', DOCKER_UPDATES_UNIT, check=False)

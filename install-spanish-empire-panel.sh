@@ -2065,19 +2065,36 @@ if [[ -z "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
   fi
   mkdir -p /var/lib/server-dashboard
   /usr/bin/python3 - "$DOCKER_UPDATER_ON" <<'PYDOCKERSTATUS'
-import os, sys, tempfile
+import os, pwd, sys, tempfile
 value = sys.argv[1]
-directory = '/var/lib/server-dashboard'
+path = '/var/lib/server-dashboard/docker-updater-enabled'
+gid = None
+try:
+    account = pwd.getpwnam('sep-fleet')
+    path = os.path.join(account.pw_dir, '.miura-status', 'docker-updater-enabled')
+    gid = account.pw_gid
+except KeyError:
+    pass
+directory = os.path.dirname(path)
 tmp = None
 try:
+    if gid is not None:
+        os.makedirs(directory, mode=0o750, exist_ok=True)
+        os.chown(directory, 0, gid)
+        os.chmod(directory, 0o750)
+    else:
+        os.makedirs(directory, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix='.docker-updater.', dir=directory)
     with os.fdopen(fd, 'w', encoding='utf-8') as handle:
         handle.write(value + '\n')
         handle.flush()
         os.fsync(handle.fileno())
-    os.chown(tmp, 0, 0)
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, os.path.join(directory, 'docker-updater-enabled'))
+    os.chown(tmp, 0, gid if gid is not None else 0)
+    if gid is not None:
+        os.chmod(tmp, 0o640)
+    else:
+        os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
 except OSError:
     if tmp:
         try:

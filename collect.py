@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 import datetime as dt
 import glob
+import grp
 import hashlib
 import ipaddress
 import json
 import os
 import platform
+import pwd
 import re
 import shutil
 import subprocess
@@ -24,6 +26,10 @@ DATA_FILE = WEB_DIR / "data.json"
 HISTORY_FILE = WEB_DIR / "history.json"
 REPORT_FILE = STATE_DIR / "report.txt"
 DOCKER_UPDATER_STATUS = STATE_DIR / "docker-updater-enabled"
+try:
+    READ_GID = grp.getgrnam("server-dashboard-read").gr_gid
+except KeyError:
+    READ_GID = None
 CONFIG_FILE = Path("/etc/server-dashboard.conf")
 PUBLIC_IP_CACHE = STATE_DIR / "public-ip.json"
 WEATHER_CACHE = STATE_DIR / "weather.json"
@@ -319,8 +325,9 @@ def vpn_addresses():
     return result
 
 
-def _atomic_write(path, data, mode=0o644):
+def _atomic_write(path, data, mode=0o640, gid=None):
     path.parent.mkdir(parents=True, exist_ok=True)
+    owner_gid = READ_GID if gid is None else gid
     delay = 0.15
     for attempt in range(6):
         tmp = None
@@ -329,7 +336,14 @@ def _atomic_write(path, data, mode=0o644):
             with os.fdopen(fd, "wb") as handle:
                 handle.write(data)
                 handle.flush()
-            os.chmod(tmp, mode)
+            if owner_gid is not None:
+                os.chown(tmp, 0, owner_gid)
+                if mode == 0o640:
+                    os.chmod(tmp, 0o640)
+                else:
+                    os.chmod(tmp, 0o600)
+            else:
+                os.chmod(tmp, 0o600)
             os.replace(tmp, path)
             return
         except OSError:
@@ -346,11 +360,23 @@ def _atomic_write(path, data, mode=0o644):
 
 def atomic_json(path, obj):
     data = (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
-    _atomic_write(path, data, 0o644)
+    _atomic_write(path, data, 0o640)
 
 
-def atomic_text(path, text, mode=0o644):
-    _atomic_write(path, text.encode("utf-8"), mode)
+def atomic_text(path, text, mode=0o640, gid=None):
+    _atomic_write(path, text.encode("utf-8"), mode, gid)
+
+
+def docker_status_target():
+    try:
+        account = pwd.getpwnam("sep-fleet")
+    except KeyError:
+        return DOCKER_UPDATER_STATUS, None, None
+    return (
+        Path(account.pw_dir) / ".miura-status" / "docker-updater-enabled",
+        account.pw_gid,
+        account.pw_gid,
+    )
 
 
 def human_bytes(n):
@@ -721,7 +747,17 @@ def main():
     docker = docker_status()
     docker["updater_enabled"] = DASHBOARD_DOCKER_UPDATER
     try:
-        atomic_text(DOCKER_UPDATER_STATUS, "1\n" if DASHBOARD_DOCKER_UPDATER else "0\n", 0o644)
+        status_path, status_gid, status_dir_gid = docker_status_target()
+        if status_dir_gid is not None:
+            status_path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+            os.chown(status_path.parent, 0, status_dir_gid)
+            os.chmod(status_path.parent, 0o750)
+        atomic_text(
+            status_path,
+            "1\n" if DASHBOARD_DOCKER_UPDATER else "0\n",
+            mode=0o640 if status_gid is not None else 0o600,
+            gid=status_gid,
+        )
     except OSError as exc:
         print(f"Aviso: no se pudo actualizar el estado Docker local: {exc}", file=sys.stderr)
     failed = failed_services()

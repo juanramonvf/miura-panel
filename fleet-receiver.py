@@ -10,7 +10,8 @@ from pathlib import Path
 UPDATER = '/usr/local/sbin/spanish-empire-panel-update'
 DOCKER = '/usr/local/sbin/miura-panel-fleet-docker'
 CONFIG = Path('/etc/server-dashboard.conf')
-UPDATER_STATUS = Path('/var/lib/server-dashboard/docker-updater-enabled')
+UPDATER_STATUS = Path('/var/lib/sep-fleet/.miura-status/docker-updater-enabled')
+LEGACY_UPDATER_STATUS = Path('/var/lib/server-dashboard/docker-updater-enabled')
 REMOTE_STATUS = Path('/var/lib/server-dashboard/fleet-docker-enabled')
 
 
@@ -27,12 +28,13 @@ def _config_updater_enabled():
 
 
 def _updater_enabled():
-    try:
-        value = UPDATER_STATUS.read_text(encoding='utf-8').strip()
-        if value in ('0', '1'):
-            return value == '1'
-    except OSError:
-        pass
+    for path in (UPDATER_STATUS, LEGACY_UPDATER_STATUS):
+        try:
+            value = path.read_text(encoding='utf-8').strip()
+            if value in ('0', '1'):
+                return value == '1'
+        except OSError:
+            continue
     return _config_updater_enabled()
 
 
