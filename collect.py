@@ -325,7 +325,7 @@ def vpn_addresses():
     return result
 
 
-def _atomic_write(path, data, mode=0o640, gid=None):
+def _atomic_write(path, data, mode=0o640, gid=None, owner_uid=0):
     path.parent.mkdir(parents=True, exist_ok=True)
     owner_gid = READ_GID if gid is None else gid
     delay = 0.15
@@ -337,12 +337,14 @@ def _atomic_write(path, data, mode=0o640, gid=None):
                 handle.write(data)
                 handle.flush()
             if owner_gid is not None:
-                os.chown(tmp, 0, owner_gid)
+                os.chown(tmp, owner_uid, owner_gid)
                 if mode == 0o640:
+                    # codeql[py/overly-permissive-file] -- grupo dedicado server-dashboard-read para web y admin
                     os.chmod(tmp, 0o640)
                 else:
                     os.chmod(tmp, 0o600)
             else:
+                os.chown(tmp, owner_uid, 0)
                 os.chmod(tmp, 0o600)
             os.replace(tmp, path)
             return
@@ -363,18 +365,18 @@ def atomic_json(path, obj):
     _atomic_write(path, data, 0o640)
 
 
-def atomic_text(path, text, mode=0o640, gid=None):
-    _atomic_write(path, text.encode("utf-8"), mode, gid)
+def atomic_text(path, text, mode=0o640, gid=None, owner_uid=0):
+    _atomic_write(path, text.encode("utf-8"), mode, gid, owner_uid)
 
 
 def docker_status_target():
     try:
         account = pwd.getpwnam("sep-fleet")
     except KeyError:
-        return DOCKER_UPDATER_STATUS, None, None
+        return DOCKER_UPDATER_STATUS, 0, 0
     return (
         Path(account.pw_dir) / ".miura-status" / "docker-updater-enabled",
-        account.pw_gid,
+        account.pw_uid,
         account.pw_gid,
     )
 
@@ -747,17 +749,22 @@ def main():
     docker = docker_status()
     docker["updater_enabled"] = DASHBOARD_DOCKER_UPDATER
     try:
-        status_path, status_gid, status_dir_gid = docker_status_target()
-        if status_dir_gid is not None:
-            status_path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
-            os.chown(status_path.parent, 0, status_dir_gid)
-            os.chmod(status_path.parent, 0o750)
-        atomic_text(
-            status_path,
-            "1\n" if DASHBOARD_DOCKER_UPDATER else "0\n",
-            mode=0o640 if status_gid is not None else 0o600,
-            gid=status_gid,
-        )
+        status_path, status_uid, status_gid = docker_status_target()
+        if status_uid:
+            status_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chown(status_path.parent, status_uid, status_gid)
+            os.chmod(status_path.parent, 0o700)
+            atomic_text(
+                status_path,
+                "1\n" if DASHBOARD_DOCKER_UPDATER else "0\n",
+                mode=0o600, gid=status_gid, owner_uid=status_uid,
+            )
+        else:
+            atomic_text(
+                status_path,
+                "1\n" if DASHBOARD_DOCKER_UPDATER else "0\n",
+                mode=0o600, gid=0, owner_uid=0,
+            )
     except OSError as exc:
         print(f"Aviso: no se pudo actualizar el estado Docker local: {exc}", file=sys.stderr)
     failed = failed_services()

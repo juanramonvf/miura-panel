@@ -68,7 +68,7 @@ def _systemctl(*args, check=True, timeout=60):
     return result
 
 
-def _write_public_status(path, content, gid=None):
+def _write_public_status(path, content, owner_uid=0, owner_gid=0):
     path = Path(path)
     if path.is_symlink():
         die(f'El indicador de estado {path} es un enlace simbólico; no se modifica.')
@@ -84,11 +84,8 @@ def _write_public_status(path, content, gid=None):
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        os.chown(tmp, 0, gid if gid is not None else 0)
-        if gid is not None:
-            os.chmod(tmp, 0o640)
-        else:
-            os.chmod(tmp, 0o600)
+        os.chown(tmp, owner_uid, owner_gid)
+        os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     except OSError as exc:
         die(f'No se pudo actualizar {path}: {exc}')
@@ -98,17 +95,21 @@ def docker_updater_status_target():
     try:
         account = pwd.getpwnam('sep-fleet')
     except KeyError:
-        return DOCKER_UPDATER_STATUS, None
-    return Path(account.pw_dir) / '.miura-status' / 'docker-updater-enabled', account.pw_gid
+        return DOCKER_UPDATER_STATUS, 0, 0
+    return (
+        Path(account.pw_dir) / '.miura-status' / 'docker-updater-enabled',
+        account.pw_uid,
+        account.pw_gid,
+    )
 
 
 def _write_updater_status(content):
-    path, gid = docker_updater_status_target()
-    if gid is not None:
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
-        os.chown(path.parent, 0, gid)
-        os.chmod(path.parent, 0o750)
-    _write_public_status(path, content, gid)
+    path, owner_uid, owner_gid = docker_updater_status_target()
+    if owner_uid != 0:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chown(path.parent, owner_uid, owner_gid)
+        os.chmod(path.parent, 0o700)
+    _write_public_status(path, content, owner_uid, owner_gid)
 
 
 def _updater_flag_enabled(text):

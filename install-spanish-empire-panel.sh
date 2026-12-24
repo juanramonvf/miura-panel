@@ -2068,20 +2068,21 @@ if [[ -z "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
 import os, pwd, sys, tempfile
 value = sys.argv[1]
 path = '/var/lib/server-dashboard/docker-updater-enabled'
-gid = None
+uid = gid = 0
 try:
     account = pwd.getpwnam('sep-fleet')
     path = os.path.join(account.pw_dir, '.miura-status', 'docker-updater-enabled')
+    uid = account.pw_uid
     gid = account.pw_gid
 except KeyError:
     pass
 directory = os.path.dirname(path)
 tmp = None
 try:
-    if gid is not None:
-        os.makedirs(directory, mode=0o750, exist_ok=True)
-        os.chown(directory, 0, gid)
-        os.chmod(directory, 0o750)
+    if uid:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        os.chown(directory, uid, gid)
+        os.chmod(directory, 0o700)
     else:
         os.makedirs(directory, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix='.docker-updater.', dir=directory)
@@ -2089,11 +2090,8 @@ try:
         handle.write(value + '\n')
         handle.flush()
         os.fsync(handle.fileno())
-    os.chown(tmp, 0, gid if gid is not None else 0)
-    if gid is not None:
-        os.chmod(tmp, 0o640)
-    else:
-        os.chmod(tmp, 0o600)
+    os.chown(tmp, uid, gid)
+    os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 except OSError:
     if tmp:
