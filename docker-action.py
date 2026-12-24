@@ -517,9 +517,8 @@ def prepare_update_backup(name, job_id, info=None, container_info=None):
                 "container": spec["container"],
                 "database": spec["database"],
                 "user": spec["user"],
+                "uses_env_auth": bool(spec.get("password_env")),
             })
-            if spec.get("password_env"):
-                restore["password_env"] = spec["password_env"]
         manifest = {
             "container": name,
             "strategy": strategy,
@@ -617,10 +616,10 @@ def recovery_instructions(name, manifest, info=None, services=None):
         container = restore.get("container") or ""
         database = restore.get("database") or ""
         user = restore.get("user") or ""
-        password_env = restore.get("password_env")
-        if password_env:
-            steps.append(f"Exporta {password_env} como PGPASSWORD en el entorno de root antes de restaurar.")
-        exec_env = " -e PGPASSWORD" if password_env else ""
+        uses_env_auth = bool(restore.get("uses_env_auth"))
+        if uses_env_auth:
+            steps.append("La base usa contraseña desde variable de entorno: expórtala como PGPASSWORD en el entorno de root antes de restaurar.")
+        exec_env = " -e PGPASSWORD" if uses_env_auth else ""
         steps.append(
             f"Restaura la base: gunzip -c {shlex.quote(str(backup / 'database.sql.gz'))} | "
             f"docker exec -i{exec_env} {shlex.quote(str(container))} "
@@ -630,10 +629,10 @@ def recovery_instructions(name, manifest, info=None, services=None):
         container = restore.get("container") or ""
         database = restore.get("database") or ""
         user = restore.get("user") or ""
-        password_env = restore.get("password_env")
-        if password_env:
-            steps.append(f"Exporta {password_env} como MYSQL_PWD en el entorno de root antes de restaurar.")
-        exec_env = " -e MYSQL_PWD" if password_env else ""
+        uses_env_auth = bool(restore.get("uses_env_auth"))
+        if uses_env_auth:
+            steps.append("La base usa contraseña desde variable de entorno: expórtala como MYSQL_PWD en el entorno de root antes de restaurar.")
+        exec_env = " -e MYSQL_PWD" if uses_env_auth else ""
         steps.append(
             f"Restaura la base: gunzip -c {shlex.quote(str(backup / 'database.sql.gz'))} | "
             f"docker exec -i{exec_env} {shlex.quote(str(container))} "
