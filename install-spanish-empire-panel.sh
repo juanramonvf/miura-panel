@@ -483,6 +483,9 @@ for rel in \
   etc/systemd/system/server-dashboard-collect.timer \
   etc/systemd/system/server-dashboard-collector.service \
   etc/systemd/system/server-dashboard-collector.timer \
+  etc/systemd/system/server-dashboard-docker-action.service \
+  etc/systemd/system/server-dashboard-docker-updates.service \
+  etc/systemd/system/server-dashboard-docker-updates.timer \
   etc/systemd/system/server-dashboard-admin.service \
   etc/systemd/system/server-dashboard-admin-local-update.service \
   etc/systemd/system/server-dashboard-admin-update-trigger.socket \
@@ -870,6 +873,9 @@ managed = {
     'etc/systemd/system/server-dashboard-collect.timer',
     'etc/systemd/system/server-dashboard-collector.service',
     'etc/systemd/system/server-dashboard-collector.timer',
+    'etc/systemd/system/server-dashboard-docker-action.service',
+    'etc/systemd/system/server-dashboard-docker-updates.service',
+    'etc/systemd/system/server-dashboard-docker-updates.timer',
     'etc/systemd/system/server-dashboard-admin.service',
     'etc/systemd/system/server-dashboard-admin-local-update.service',
     'etc/systemd/system/server-dashboard-admin-update-trigger.socket',
@@ -1358,6 +1364,9 @@ BACKUP_PATHS=(
   etc/systemd/system/server-dashboard-collect.timer
   etc/systemd/system/server-dashboard-collector.service
   etc/systemd/system/server-dashboard-collector.timer
+  etc/systemd/system/server-dashboard-docker-action.service
+  etc/systemd/system/server-dashboard-docker-updates.service
+  etc/systemd/system/server-dashboard-docker-updates.timer
   etc/systemd/system/server-dashboard-admin.service
   etc/systemd/system/server-dashboard-admin-local-update.service
   etc/systemd/system/server-dashboard-admin-update-trigger.socket
@@ -1423,6 +1432,9 @@ managed = {
     'etc/systemd/system/server-dashboard-collect.timer',
     'etc/systemd/system/server-dashboard-collector.service',
     'etc/systemd/system/server-dashboard-collector.timer',
+    'etc/systemd/system/server-dashboard-docker-action.service',
+    'etc/systemd/system/server-dashboard-docker-updates.service',
+    'etc/systemd/system/server-dashboard-docker-updates.timer',
     'etc/systemd/system/server-dashboard-admin.service',
     'etc/systemd/system/server-dashboard-admin-local-update.service',
     'etc/systemd/system/server-dashboard-admin-update-trigger.socket',
@@ -1540,6 +1552,9 @@ cleanup() {
       mv -fT "$CONF_RESTORE" "$CONF"
     fi
   fi
+  if [[ -z "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null 2>&1; then
+    systemctl start server-dashboard-collect.timer server-dashboard-collector.timer server-dashboard-docker-updates.timer >/dev/null 2>&1 || true
+  fi
   [[ -z "$OLD_HOLDER" || ! -e "$OLD_HOLDER" ]] || rm -rf "$OLD_HOLDER"
   rm -rf "$STAGE"
   [[ -z "$PAYLOAD_TMP" ]] || rm -rf "$PAYLOAD_TMP"
@@ -1616,6 +1631,13 @@ if [[ "$MODE" == normal ]]; then
   fi
 fi
 # Publish the complete web tree as one directory swap.
+if [[ -z "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null 2>&1; then
+  for unit in server-dashboard-collect.timer server-dashboard-collect.service \
+              server-dashboard-collector.timer server-dashboard-collector.service \
+              server-dashboard-docker-updates.timer server-dashboard-docker-updates.service; do
+    systemctl stop "$unit" >/dev/null 2>&1 || true
+  done
+fi
 OLD_HOLDER="$(mktemp -d "$WEB_PARENT/.server-dashboard.swap-$STAMP.XXXXXX")"
 OLD_WEB="$OLD_HOLDER/tree"
 mv -T "$WEB" "$OLD_WEB"
@@ -1802,6 +1824,70 @@ Unit=server-dashboard-collector.service
 [Install]
 WantedBy=timers.target
 EOF
+cat > "$(root_path etc/systemd/system/server-dashboard-docker-action.service)" <<'EOF'
+[Unit]
+Description=Broker restringido para actualizar contenedores desde Miura Panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-docker-action.py
+Restart=on-failure
+RestartSec=3
+RuntimeDirectory=server-dashboard
+RuntimeDirectoryMode=0755
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/run/server-dashboard /var/lib/server-dashboard /var/www/server-dashboard /var/backups/miura-docker /srv /opt
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > "$(root_path etc/systemd/system/server-dashboard-docker-updates.service)" <<'EOF'
+[Unit]
+Description=Comprobar versiones remotas Docker para Miura Panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-docker-updates.py
+RuntimeDirectory=server-dashboard-docker-updates
+RuntimeDirectoryMode=0700
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/www/server-dashboard /run/server-dashboard-docker-updates
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+EOF
+cat > "$(root_path etc/systemd/system/server-dashboard-docker-updates.timer)" <<'EOF'
+[Unit]
+Description=Comprobar actualizaciones Docker cada hora
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1h
+RandomizedDelaySec=2min
+Persistent=true
+Unit=server-dashboard-docker-updates.service
+
+[Install]
+WantedBy=timers.target
+EOF
+mkdir -p "$(root_path var/backups/miura-docker)"
+chmod 0700 "$(root_path var/backups/miura-docker)"
 ADMIN_UNIT_PATH="$(root_path "$ADMIN_UNIT_REL")"
 ADMIN_UNIT_CONTENT='[Unit]
 Description=Miura Panel authenticated HTTPS administration
@@ -1941,6 +2027,24 @@ if ((ADMIN_UNIT_PRESENT && ! ADMIN_UNIT_MANAGED)); then
   mv -fT "$ADMIN_DROPIN_TMP" "$ADMIN_DROPIN_FILE"
 fi
 
+DOCKER_UPDATER_ON=0
+if [[ -f "$CONF" ]] && command -v docker >/dev/null 2>&1; then
+  if /usr/bin/python3 - "$CONF" <<'PYDOCKERFLAG'
+import sys
+try:
+    lines = open(sys.argv[1], encoding='utf-8').read().splitlines()
+except OSError:
+    raise SystemExit(1)
+values = [
+    line.split('=', 1)[1].strip().strip('"').strip("'")
+    for line in lines
+    if line.strip().startswith('DASHBOARD_DOCKER_UPDATER=')
+]
+raise SystemExit(0 if values == ['1'] else 1)
+PYDOCKERFLAG
+  then DOCKER_UPDATER_ON=1; fi
+fi
+
 if [[ -z "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
   systemctl daemon-reload
   if ((UPGRADE)); then
@@ -1948,6 +2052,39 @@ if [[ -z "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
   fi
   systemctl enable --now server-dashboard-web.service server-dashboard-collector.timer
   systemctl restart server-dashboard-web.service
+  if [[ "$DOCKER_UPDATER_ON" == 1 ]]; then
+    systemctl enable server-dashboard-docker-action.service
+    systemctl enable --now server-dashboard-docker-updates.timer
+    systemctl restart server-dashboard-docker-action.service
+    systemctl is-active --quiet server-dashboard-docker-action.service ||
+      fail 'El broker Docker local no permaneció activo'
+    systemctl start --no-block server-dashboard-docker-updates.service >/dev/null 2>&1 || true
+  else
+    systemctl disable --now server-dashboard-docker-action.service >/dev/null 2>&1 || true
+    systemctl disable --now server-dashboard-docker-updates.timer >/dev/null 2>&1 || true
+  fi
+  mkdir -p /var/lib/server-dashboard
+  /usr/bin/python3 - "$DOCKER_UPDATER_ON" <<'PYDOCKERSTATUS'
+import os, sys, tempfile
+value = sys.argv[1]
+directory = '/var/lib/server-dashboard'
+tmp = None
+try:
+    fd, tmp = tempfile.mkstemp(prefix='.docker-updater.', dir=directory)
+    with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+        handle.write(value + '\n')
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chown(tmp, 0, 0)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, os.path.join(directory, 'docker-updater-enabled'))
+except OSError:
+    if tmp:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+PYDOCKERSTATUS
   if [[ -f /etc/spanish-empire-panel/admin-enabled && -s /etc/spanish-empire-panel/admin.json &&
         -s /etc/spanish-empire-panel/admin.crt && -s /etc/spanish-empire-panel/admin.key ]]; then
     systemctl enable server-dashboard-admin-update-trigger.socket
@@ -1966,6 +2103,9 @@ elif [[ -n "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
     python3 "$SCRIPT_DIR/upgrade_state.py" transition-units --root "$ROOT_PREFIX" --root-prefix || fail 'No se pudieron retirar las unidades collector heredadas'
   fi
   systemctl --root="$ROOT_PREFIX" enable server-dashboard-web.service server-dashboard-collector.timer >/dev/null
+  if [[ "$DOCKER_UPDATER_ON" == 1 ]]; then
+    systemctl --root="$ROOT_PREFIX" enable server-dashboard-docker-action.service server-dashboard-docker-updates.timer >/dev/null
+  fi
   if [[ -f "$(root_path etc/spanish-empire-panel/admin-enabled)" &&
         -s "$(root_path etc/spanish-empire-panel/admin.json)" &&
         -s "$(root_path etc/spanish-empire-panel/admin.crt)" &&
@@ -2014,28 +2154,43 @@ if [[ "$MODE" == demo ]]; then
   printf 'La administración HTTPS permanece desactivada en modo demo.\n'
 fi
 if [[ "$MODE" == normal ]]; then
-  HTTP_PORT="$(/usr/bin/python3 - "$CONF" <<'PYPORT'
+  read -r HTTP_PORT HTTP_BIND ALLOWED_NETWORKS_VALUE <<<"$(/usr/bin/python3 - "$CONF" <<'PYNETCONF'
 import sys
-port='8766'
-for line in open(sys.argv[1],encoding='utf-8'):
- key,sep,value=line.strip().partition('=')
- if sep and key.strip()=='DASHBOARD_PORT': port=value.strip().strip('"').strip("'")
-print(port)
-PYPORT
+cfg = {}
+for line in open(sys.argv[1], encoding='utf-8'):
+    key, sep, value = line.strip().partition('=')
+    if sep:
+        cfg[key.strip()] = value.strip().strip('"').strip("'")
+print(cfg.get('DASHBOARD_PORT', '8766'), cfg.get('DASHBOARD_BIND_IP', '127.0.0.1'), cfg.get('DASHBOARD_ALLOWED_NETWORKS', '127.0.0.0/8'))
+PYNETCONF
 )"
   printf 'Accesos HTTP de solo lectura:\n  http://127.0.0.1:%s/ (loopback)\n' "$HTTP_PORT"
+  printf 'Diagnóstico HTTP: bind=%s:%s · allowlist=%s (los clientes fuera de la allowlist serán rechazados).\n' "$HTTP_BIND" "$HTTP_PORT" "$ALLOWED_NETWORKS_VALUE"
   HTTPS_ADMIN_URL=''
-  if [[ -s "$WEB/admin-status.json" ]]; then
-    HTTPS_ADMIN_URL="$(/usr/bin/python3 - "$WEB/admin-status.json" <<'PYURL'
-import json,sys
-try:
- value=json.load(open(sys.argv[1],encoding='utf-8')).get('url','')
- print(value if isinstance(value,str) and value.startswith('https://') else '')
-except (OSError,ValueError,TypeError): print('')
-PYURL
-)"
+  ADMIN_CONFIGURED=0
+  ADMIN_ACTIVE=0
+  ADMIN_PORT=8767
+  if [[ -s "$(root_path etc/spanish-empire-panel/admin-enabled)" &&
+        -s "$(root_path etc/spanish-empire-panel/admin.json)" &&
+        -s "$(root_path etc/spanish-empire-panel/admin.crt)" &&
+        -s "$(root_path etc/spanish-empire-panel/admin.key)" ]]; then
+    ADMIN_CONFIGURED=1
+    if [[ -n "$ROOT_PREFIX" ]] || ! command -v systemctl >/dev/null 2>&1 ||
+       systemctl is-active --quiet server-dashboard-admin.service; then
+      ADMIN_ACTIVE=1
+    fi
   fi
-  if [[ -n "$HTTPS_ADMIN_URL" ]]; then
+  if ((ADMIN_ACTIVE)); then
+    ADMIN_PORT="$(/usr/bin/python3 - "$(root_path etc/spanish-empire-panel/admin.json)" <<'PYADMINPORT'
+import json, sys
+try:
+    port = int(json.load(open(sys.argv[1], encoding='utf-8')).get('port', 8767))
+except (OSError, ValueError, TypeError):
+    port = 8767
+print(port if 1 <= port <= 65535 else 8767)
+PYADMINPORT
+)"
+    HTTPS_ADMIN_URL="https://127.0.0.1:${ADMIN_PORT}/configuracion"
     printf '  HTTPS admin (loopback 127.0.0.1): %s\n' "$HTTPS_ADMIN_URL"
   fi
   for row in "${SELECTED_ACCESS_ROWS[@]:-}"; do
@@ -2043,17 +2198,25 @@ PYURL
     IFS=$'\t' read -r n kind iface network address peer <<<"$row"
     [[ -n "$address" ]] || continue
     printf '  HTTP %s (%s %s, ACL %s): http://%s:%s/\n' "$kind" "$iface" "$address" "$network" "$address" "$HTTP_PORT"
-    if [[ -n "$HTTPS_ADMIN_URL" ]]; then
-      printf '  HTTPS admin %s (%s %s): %s\n' "$kind" "$iface" "$address" "$HTTPS_ADMIN_URL"
+    if ((ADMIN_ACTIVE)); then
+      admin_host="$address"
+      [[ "$address" == *:* ]] && admin_host="[$address]"
+      printf '  HTTPS admin %s (%s %s): https://%s:%s/configuracion\n' "$kind" "$iface" "$address" "$admin_host" "$ADMIN_PORT"
     fi
   done
-  if [[ -n "$HTTPS_ADMIN_URL" ]]; then
+  if ((ADMIN_ACTIVE)); then
     printf 'Administración: abre %s; si no hay sesión, el login /login vuelve a /configuracion. Allí están gestión de cuenta, servidores y actualizaciones. HTTP es solo lectura.\n' "$HTTPS_ADMIN_URL"
+  elif ((ADMIN_CONFIGURED)); then
+    printf 'HTTPS administrativo está configurado, pero server-dashboard-admin.service no está activo. Revísalo con: sudo systemctl status server-dashboard-admin.service\n'
   else
     printf 'HTTP es solo lectura. Para gestión administrativa activa después HTTPS con sudo miura-panel-admin-setup; la ruta real de acceso será /configuracion y el login redirige desde /login.\n'
   fi
-  if ((${#SELECTED_ACCESS_ROWS[@]}==0)) && [[ "$ALLOWED_NETWORKS_VALUE" != '127.0.0.0/8' ]]; then
-    printf 'No se pudo asociar el CIDR manual a una interfaz local; consulta la IP de esa red antes de usarlo.\n'
+  if ((${#SELECTED_ACCESS_ROWS[@]}==0)); then
+    if [[ "$HTTP_BIND" == '127.0.0.1' || "$HTTP_BIND" == 'localhost' || "$HTTP_BIND" == '::1' ]]; then
+      printf 'Diagnóstico HTTP: el panel solo escucha en loopback (%s:%s). Para acceso desde red, configura DASHBOARD_BIND_IP con una interfaz autorizada y añade su red a DASHBOARD_ALLOWED_NETWORKS.\n' "$HTTP_BIND" "$HTTP_PORT"
+    elif [[ "$ALLOWED_NETWORKS_VALUE" != '127.0.0.0/8' ]]; then
+      printf 'Diagnóstico HTTP: el bind %s:%s no coincide con ninguna interfaz local detectada o la allowlist (%s) no autoriza al cliente; revisa ambos valores antes de probar desde otra red.\n' "$HTTP_BIND" "$HTTP_PORT" "$ALLOWED_NETWORKS_VALUE"
+    fi
   fi
 fi
 exit 0

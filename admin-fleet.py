@@ -287,7 +287,7 @@ def remote_docker_probe(t):
         detail=(result.stderr or result.stdout or 'sin respuesta SSH')[-300:]
         return {'ok': True, 'state': 'unavailable', 'label': 'No disponible',
                 'detail': 'El destino no respondió al diagnóstico Docker: '+detail}
-    if not isinstance(doc,dict) or not doc.get('ok') or doc.get('state') not in ('authorized','not_authorized','no_docker','unavailable'):
+    if not isinstance(doc,dict) or not doc.get('ok') or doc.get('state') not in ('authorized','not_authorized','no_docker','unavailable','permission'):
         return {'ok': True, 'state': 'unavailable', 'label': 'No disponible',
                 'detail': str(doc.get('error','Respuesta Docker no válida'))[:300] if isinstance(doc,dict) else 'Respuesta Docker no válida'}
     return {k:doc[k] for k in ('ok','state','label','detail','command') if k in doc}

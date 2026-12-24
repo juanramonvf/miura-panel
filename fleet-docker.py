@@ -17,6 +17,8 @@ SOCK = Path('/run/server-dashboard/docker-action.sock')
 UPDATES = Path('/var/www/server-dashboard/docker-updates.json')
 AUDIT = Path('/var/lib/server-dashboard/fleet-docker-audit.log')
 MARKER = Path('/etc/spanish-empire-panel/fleet-docker-enabled')
+STATUS_MARKER = Path('/var/lib/server-dashboard/fleet-docker-enabled')
+UPDATER_STATUS = Path('/var/lib/server-dashboard/docker-updater-enabled')
 CONFIG = Path('/etc/server-dashboard.conf')
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z')
 JOB = re.compile(r'[0-9a-f]{12}\Z')
@@ -36,17 +38,31 @@ def updater_enabled():
     return any(line.strip().startswith('DASHBOARD_DOCKER_UPDATER=') and line.split('=',1)[1].strip().strip(chr(34)+chr(39))=='1' for line in text.splitlines())
 
 
+def updater_status():
+    try:
+        value = UPDATER_STATUS.read_text(encoding='utf-8').strip()
+        if value in ('0', '1'):
+            return value == '1'
+    except OSError:
+        pass
+    return updater_enabled()
+
+
+def remote_enabled():
+    return STATUS_MARKER.is_file() or MARKER.is_file()
+
+
 def probe_status():
     if shutil.which('docker') is None:
         return {'ok': True, 'state': 'no_docker', 'label': 'Sin Docker',
                 'detail': 'No se detecta Docker en este servidor.'}
-    if not MARKER.is_file():
-        return {'ok': True, 'state': 'not_authorized', 'label': 'No autorizado',
-                'detail': 'Docker está instalado, pero Miura Panel no tiene permiso Docker SSH en este destino.',
-                'command': 'sudo miura-panel-fleet docker-enable'}
     if not updater_enabled():
         return {'ok': True, 'state': 'not_authorized', 'label': 'No autorizado',
                 'detail': 'El actualizador Docker local está desactivado en este servidor.',
+                'command': 'sudo miura-panel-fleet docker-local-enable'}
+    if not remote_enabled():
+        return {'ok': True, 'state': 'not_authorized', 'label': 'No autorizado',
+                'detail': 'Docker SSH no está autorizado en este destino.',
                 'command': 'sudo miura-panel-fleet docker-enable'}
     if not SOCK.is_socket():
         return {'ok': True, 'state': 'unavailable', 'label': 'No disponible',
@@ -55,10 +71,11 @@ def probe_status():
             'detail': 'Docker SSH está autorizado mediante el broker restringido de Miura Panel.'}
 
 def config_allowed():
-    if not MARKER.is_file():
-        raise ValueError('Falta autorización Docker SSH. Ejecuta en este destino: sudo miura-panel-fleet docker-enable')
     if not updater_enabled():
-        raise ValueError('Este servidor mantiene Docker en solo lectura (actualizador local desactivado).')
+        raise ValueError('Este servidor tiene el actualizador Docker local desactivado. '
+                         'Actívalo con: sudo miura-panel-fleet docker-local-enable')
+    if not remote_enabled():
+        raise ValueError('Falta autorización Docker SSH. Ejecuta en este destino: sudo miura-panel-fleet docker-enable')
     if not SOCK.is_socket():
         raise ValueError('Broker Docker local no disponible. Comprueba server-dashboard-docker-action.service.')
 
@@ -74,11 +91,21 @@ def read_updates():
         n = c.get('name')
         if not isinstance(n, str) or not NAME.fullmatch(n):
             continue
-        containers.append({k: c.get(k) for k in ('name', 'installed', 'latest', 'update', 'actionable', 'bulk_allowed', 'group', 'check', 'reason')})
+        containers.append({k: c.get(k) for k in (
+            'name', 'image', 'running', 'stopped', 'installed', 'latest',
+            'update', 'actionable', 'bulk_allowed', 'group', 'check', 'reason',
+            'action_mode', 'backup_configured', 'backup_strategy',
+            'major_update', 'project', 'service', 'depends_on',
+            'installed_digest', 'remote_digest', 'installed_tag', 'candidate_tag',
+        )})
     groups = []
     for g in raw.get('groups', []):
         if isinstance(g, dict) and g.get('id') == 'immich':
-            groups.append({k: g.get(k) for k in ('id','name','installed','latest','update','actionable','reason')})
+            groups.append({k: g.get(k) for k in (
+                'id', 'name', 'installed', 'latest', 'update', 'actionable',
+                'reason', 'check', 'bulk_allowed', 'backup_configured', 'backup_strategy',
+                'major_update',
+            )})
     return {'ok': True, 'containers': containers[:400], 'groups': groups,
             'updated_at': raw.get('timestamp')}
 

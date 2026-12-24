@@ -112,7 +112,7 @@ body.miura-docker-view #dockerRemoto{margin-top:15px}
 </section>
 <section class="card" id="miura-docker-unavailable" hidden><h2>Docker SSH no disponible</h2><p>Esta función solo se puede utilizar desde un servidor designado como principal, con sesión HTTPS autenticada.</p><a class="link" href="/configuracion">Ir a Configuración</a></section>
 <section class="card" id="dockerRemoto" hidden>
-<h2 class="miura-section-title">Docker remoto · SSH <button class="miura-question" type="button" aria-expanded="false" aria-controls="miura-help-docker" aria-label="Mostrar ayuda sobre Docker remoto · SSH" title="¿Qué hace esta sección?">?</button></h2><div id="miura-help-docker" class="miura-hint" hidden>Solo disponible en el servidor principal. Antes debes vincular el SSH del destino, activar allí la gestión Docker local y autorizarla expresamente mediante «sudo miura-panel-fleet docker-enable». «Consultar Docker» no modifica contenedores. Las actualizaciones compatibles pueden reiniciar servicios; Portainer y stacks no verificables no se gestionan por seguridad. <a href="https://miura.srtgateway.ovh/help/#docker" target="_blank" rel="noopener noreferrer">Ver instrucciones completas ↗</a></div><p>Gestiona actualizaciones compatibles desde este servidor principal, sin iniciar sesión en los destinos. Cada destino requiere autorización local expresa: <code>sudo miura-panel-fleet docker-enable</code> y el actualizador Docker local activo. Portainer y stacks no verificables permanecen protegidos.</p>
+<h2 class="miura-section-title">Docker remoto · SSH <button class="miura-question" type="button" aria-expanded="false" aria-controls="miura-help-docker" aria-label="Mostrar ayuda sobre Docker remoto · SSH" title="¿Qué hace esta sección?">?</button></h2><div id="miura-help-docker" class="miura-hint" hidden>Solo disponible en el servidor principal. Antes debes vincular el SSH del destino, activar allí la gestión Docker local con «sudo miura-panel-fleet docker-local-enable» y autorizarla expresamente mediante «sudo miura-panel-fleet docker-enable». Cada actualización exige backup previo verificado, respeta dependencias y comprueba healthchecks; los cambios mayores, digests fijados, configuraciones manuales y contenedores detenidos no se actualizan en lote. «Consultar Docker» no modifica contenedores; Portainer y stacks no verificables siguen protegidos. <a href="https://miura.srtgateway.ovh/help/#docker" target="_blank" rel="noopener noreferrer">Ver instrucciones completas ↗</a></div><p>Gestiona actualizaciones compatibles desde este servidor principal, sin iniciar sesión en los destinos. Cada destino requiere autorización local expresa: <code>sudo miura-panel-fleet docker-enable</code> y el actualizador Docker local activo. Portainer y stacks no verificables permanecen protegidos.</p>
 <div class="row"><strong class="grow">Estado de los servidores vinculados</strong><button id="remoteDockerProbeAll" type="button">Comprobar servidores</button></div>
 <p class="muted">Aquí puedes ver de un vistazo si cada destino está autorizado, no tiene Docker o no responde. Si falta permiso, Miura Panel te muestra el comando exacto y el equipo donde debes ejecutarlo.</p>
 <div id="remoteDockerServers" aria-live="polite"></div>
@@ -387,7 +387,7 @@ load().then(()=>{handleEmailVerification();job()}).catch(e=>note(e.message,true)
 let remoteDockerJob=null,remoteDockerPoll=null,remoteDockerBusy=false,remoteDockerProbing=false;
 function remoteDockerSay(msg,bad=false){const e=$('#remoteDockerNotice');e.textContent=msg;e.style.borderColor=bad?'#d25252':'#4d9bea'}
 function remoteDockerTargets(){try{return JSON.parse($('#dockerRemoto').dataset.targets||'[]')}catch(_e){return []}}
-function remoteDockerStateLabel(state){return ({authorized:'Autorizado',not_authorized:'No autorizado',no_docker:'Sin Docker',unavailable:'No disponible',checking:'Comprobando…'})[state]||'Pendiente'}
+function remoteDockerStateLabel(state){return ({authorized:'Autorizado',not_authorized:'No autorizado',no_docker:'Sin Docker',unavailable:'No disponible',permission:'Permiso insuficiente',checking:'Comprobando…'})[state]||'Pendiente'}
 function renderRemoteDockerServer(t,i,doc={state:'checking',detail:'Pendiente de comprobación.'}){
   const root=$('#remoteDockerServers');
   let box=root.querySelector(`[data-docker-index="${i}"]`);
@@ -467,12 +467,13 @@ async function remoteDockerQuery(){
     const make=(entry,group=false)=>{
       const box=document.createElement('div');box.className='remote-docker-row';
       const name=document.createElement('strong');name.textContent=entry.name||entry.id||'Contenedor';box.appendChild(name);
-      const meta=document.createElement('small');meta.textContent='Instalada: '+(entry.installed||'N/D')+' · Última: '+(entry.latest||'N/D');box.appendChild(meta);
+      const meta=document.createElement('small');meta.textContent='Instalada: '+(entry.installed||'N/D')+' · Candidata: '+(entry.latest||'N/D');box.appendChild(meta);
+      if(entry.reason){const note=document.createElement('small');note.textContent=entry.reason;box.appendChild(note)}
       const button=document.createElement('button');button.type='button';
       if(entry.update===true&&entry.actionable===true){
         button.textContent=group?'Actualizar grupo':'Actualizar contenedor';
         button.addEventListener('click',()=>remoteDockerStart(group?'update_group':'update_one',group?{group:'immich'}:{container:entry.name}));
-      }else{button.textContent=entry.update?'Revisión manual':'Sin actualización';button.disabled=true}
+      }else{button.textContent=entry.check==='blocked'?'Bloqueado: falta backup':entry.check==='major'?'Cambio mayor manual':entry.update?'Revisión manual':'Sin actualización';button.disabled=true}
       box.appendChild(button);return box;
     };
     const target=$('#remoteDockerRows');for(const g of groups)target.appendChild(make(g,true));for(const c of rows)target.appendChild(make(c));

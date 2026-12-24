@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 UPDATER = '/usr/local/sbin/spanish-empire-panel-update'
@@ -26,6 +27,13 @@ ROLE_FILE = Path('/var/www/server-dashboard/fleet-role.json')
 SUDOERS = Path('/etc/sudoers.d/spanish-empire-panel-fleet')
 DOCKER_SUDO = Path('/etc/sudoers.d/miura-panel-fleet-docker')
 DOCKER_MARK = Path('/etc/spanish-empire-panel/fleet-docker-enabled')
+DOCKER_STATUS_MARK = Path('/var/lib/server-dashboard/fleet-docker-enabled')
+DOCKER_UPDATER_STATUS = Path('/var/lib/server-dashboard/docker-updater-enabled')
+CONFIG_FILE = Path('/etc/server-dashboard.conf')
+DOCKER_ACTION_UNIT = 'server-dashboard-docker-action.service'
+DOCKER_UPDATES_UNIT = 'server-dashboard-docker-updates.service'
+DOCKER_UPDATES_TIMER = 'server-dashboard-docker-updates.timer'
+DOCKER_ACTION_SOCKET = Path('/run/server-dashboard/docker-action.sock')
 UPDATE_MANIFEST = 'https://juanramonvf.github.io/miura-panel/updates/stable.json'
 DOCKER_HELPER = '/usr/local/sbin/miura-panel-fleet-docker'
 DOCKER_SUDO_CONTENT = ('# Miura Panel: solo broker Docker restringido, requiere opt-in local.\n'
@@ -45,6 +53,180 @@ def die(message):
 def root_only():
     if os.geteuid() != 0:
         die('Esta operación requiere sudo; no ejecuta ninguna actualización por sí sola.')
+
+
+def _systemctl(*args, check=True, timeout=60):
+    binary = shutil.which('systemctl') or '/usr/bin/systemctl'
+    try:
+        result = subprocess.run([binary, *args], text=True, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        if check:
+            die(f'systemctl {args[0] if args else ""} falló: {exc}')
+        return None
+    if check and result.returncode != 0:
+        die(f'systemctl {" ".join(args)} falló: {(result.stderr or result.stdout).strip()[:300]}')
+    return result
+
+
+def _write_public_status(path, content):
+    path = Path(path)
+    if path.is_symlink():
+        die(f'El indicador de estado {path} es un enlace simbólico; no se modifica.')
+    try:
+        if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
+            die(f'El indicador de estado {path} no es un archivo regular exclusivo.')
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o711)
+        tmp = path.with_name(path.name + '.tmp')
+        if tmp.is_symlink():
+            die(f'Archivo temporal de estado no seguro: {tmp}')
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chown(tmp, 0, 0)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except OSError as exc:
+        die(f'No se pudo actualizar {path}: {exc}')
+
+
+def _updater_flag_enabled(text):
+    return any(
+        line.strip().startswith('DASHBOARD_DOCKER_UPDATER=')
+        and line.split('=', 1)[1].strip().strip(chr(34) + chr(39)) == '1'
+        for line in text.splitlines()
+    )
+
+
+def _read_updater_flag():
+    if CONFIG_FILE.is_symlink() or not CONFIG_FILE.is_file():
+        die('No existe /etc/server-dashboard.conf o no es un archivo regular seguro.')
+    try:
+        return _updater_flag_enabled(CONFIG_FILE.read_text(encoding='utf-8'))
+    except OSError as exc:
+        die(f'No se pudo leer la configuración: {exc}')
+
+
+def _set_updater_flag(enable):
+    if CONFIG_FILE.is_symlink() or not CONFIG_FILE.is_file():
+        die('No existe /etc/server-dashboard.conf o no es un archivo regular seguro.')
+    raw = CONFIG_FILE.read_text(encoding='utf-8')
+    lines = raw.splitlines(keepends=True)
+    out = []
+    found = 0
+    value = '1' if enable else '0'
+    for line in lines:
+        if line.strip().startswith('DASHBOARD_DOCKER_UPDATER='):
+            found += 1
+            if found > 1:
+                die('DASHBOARD_DOCKER_UPDATER aparece duplicado en la configuración.')
+            newline = '\r\n' if line.endswith('\r\n') else ('\n' if line.endswith('\n') else '')
+            out.append(f'DASHBOARD_DOCKER_UPDATER="{value}"{newline}')
+        else:
+            out.append(line)
+    if not found:
+        if out and not out[-1].endswith(('\n', '\r')):
+            out[-1] += '\n'
+        out.append(f'DASHBOARD_DOCKER_UPDATER="{value}"\n')
+    data = ''.join(out).encode('utf-8')
+    try:
+        with CONFIG_FILE.open('r+b') as handle:
+            handle.seek(0)
+            handle.write(data)
+            handle.truncate()
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as exc:
+        die(f'No se pudo actualizar DASHBOARD_DOCKER_UPDATER: {exc}')
+
+
+def _unit_installed(unit):
+    if (Path('/etc/systemd/system') / unit).is_file():
+        return True
+    result = _systemctl('cat', unit, check=False, timeout=15)
+    return bool(result and result.returncode == 0)
+
+
+def _unit_enabled(unit):
+    result = _systemctl('is-enabled', '--quiet', unit, check=False, timeout=15)
+    return bool(result and result.returncode == 0)
+
+
+def _unit_active(unit):
+    result = _systemctl('is-active', '--quiet', unit, check=False, timeout=15)
+    return bool(result and result.returncode == 0)
+
+
+def _remove_remote_permission_files():
+    if DOCKER_SUDO.is_symlink():
+        die('El sudoers Docker es un enlace simbólico; revisión manual necesaria.')
+    if DOCKER_SUDO.exists():
+        try:
+            content = DOCKER_SUDO.read_text()
+        except OSError as exc:
+            die(f'No se pudo leer el sudoers Docker: {exc}')
+        if content != DOCKER_SUDO_CONTENT:
+            die('Existe un sudoers Docker no gestionado; revisión manual necesaria.')
+        DOCKER_SUDO.unlink()
+    for path in (DOCKER_MARK, DOCKER_STATUS_MARK):
+        if path.is_symlink():
+            die(f'El marcador {path} es un enlace simbólico; no se elimina automáticamente.')
+        path.unlink(missing_ok=True)
+
+
+def docker_local_permission(enable):
+    """Enable/disable opt-in local Docker management without granting remote access."""
+    root_only()
+    if enable:
+        if not shutil.which('docker'):
+            die('Docker no está instalado en este servidor; no se activa la gestión Docker local.')
+        for unit in (DOCKER_ACTION_UNIT, DOCKER_UPDATES_UNIT, DOCKER_UPDATES_TIMER):
+            if not _unit_installed(unit):
+                die(f'Falta la unidad {unit}; actualiza/reinstala Miura Panel antes de activar Docker.')
+        if not Path(DOCKER_HELPER).is_file():
+            die('Falta el broker Docker de Miura Panel; actualiza/reinstala Miura Panel.')
+        old_flag = _read_updater_flag()
+        old_action_enabled = _unit_enabled(DOCKER_ACTION_UNIT)
+        old_action_active = _unit_active(DOCKER_ACTION_UNIT)
+        old_timer_enabled = _unit_enabled(DOCKER_UPDATES_TIMER)
+        try:
+            _set_updater_flag(True)
+            _write_public_status(DOCKER_UPDATER_STATUS, '1\n')
+            _systemctl('daemon-reload', check=False, timeout=30)
+            _systemctl('enable', '--now', DOCKER_ACTION_UNIT)
+            _systemctl('enable', '--now', DOCKER_UPDATES_TIMER)
+            _systemctl('restart', DOCKER_ACTION_UNIT)
+            for _ in range(20):
+                if DOCKER_ACTION_SOCKET.is_socket():
+                    break
+                time.sleep(0.25)
+            if not DOCKER_ACTION_SOCKET.is_socket():
+                raise RuntimeError('El socket del broker Docker no apareció tras iniciar el servicio')
+        except BaseException as exc:
+            try:
+                _set_updater_flag(old_flag)
+                _write_public_status(DOCKER_UPDATER_STATUS, '1\n' if old_flag else '0\n')
+                if not old_timer_enabled:
+                    _systemctl('disable', '--now', DOCKER_UPDATES_TIMER, check=False)
+                if not old_action_enabled:
+                    _systemctl('disable', '--now', DOCKER_ACTION_UNIT, check=False)
+                elif not old_action_active:
+                    _systemctl('stop', DOCKER_ACTION_UNIT, check=False)
+            except BaseException:
+                pass
+            die(f'No se pudo activar la gestión Docker local: {exc}')
+        print('Gestión Docker local activada (actualizador y broker restringido).')
+        print('La autorización Docker remota sigue siendo independiente: sudo miura-panel-fleet docker-enable')
+        return
+
+    _remove_remote_permission_files()
+    _set_updater_flag(False)
+    _write_public_status(DOCKER_UPDATER_STATUS, '0\n')
+    _systemctl('disable', '--now', DOCKER_UPDATES_TIMER, check=False)
+    _systemctl('disable', '--now', DOCKER_ACTION_UNIT, check=False)
+    _systemctl('stop', DOCKER_UPDATES_UNIT, check=False)
+    print('Gestión Docker local desactivada y autorización Docker remota revocada.')
 
 
 def ensure_user_mode():
@@ -233,21 +415,17 @@ def docker_permission(enable):
     except (AssertionError,FileNotFoundError,KeyError):
         die('Vincula primero el servidor mediante miura-panel-fleet allow')
     if not enable:
-        if DOCKER_SUDO.exists() and DOCKER_SUDO.read_text()!=DOCKER_SUDO_CONTENT:
-            die('Permisos sudo modificados manualmente: revisión necesaria')
-        DOCKER_SUDO.unlink(missing_ok=True)
-        DOCKER_MARK.unlink(missing_ok=True)
+        _remove_remote_permission_files()
         print('Administración Docker SSH desactivada. Las otras autorizaciones SSH se conservan.')
         return
-    if DOCKER_SUDO.is_symlink() or DOCKER_MARK.is_symlink():
+    if DOCKER_SUDO.is_symlink() or DOCKER_MARK.is_symlink() or DOCKER_STATUS_MARK.is_symlink():
         die('No se modifican enlaces simbólicos de permisos')
     if DOCKER_SUDO.exists() and DOCKER_SUDO.read_text()!=DOCKER_SUDO_CONTENT:
         die('Existe un sudoers no gestionado; revisión manual necesaria')
-    if not Path(DOCKER_HELPER).is_file() or not Path('/run/server-dashboard/docker-action.sock').is_socket():
+    if not Path(DOCKER_HELPER).is_file() or not DOCKER_ACTION_SOCKET.is_socket():
         die('El broker Docker del panel no está activo en este servidor')
-    conf=Path('/etc/server-dashboard.conf').read_text(encoding='utf-8')
-    if not any(line.strip().startswith('DASHBOARD_DOCKER_UPDATER=') and line.split('=',1)[1].strip().strip(chr(34)+chr(39))=='1' for line in conf.splitlines()):
-        die('El actualizador Docker local está desactivado; no se conceden permisos.')
+    if not _read_updater_flag():
+        die('El actualizador Docker local está desactivado; activa primero la gestión local con sudo miura-panel-fleet docker-local-enable')
     with tempfile.NamedTemporaryFile(mode='w',prefix='.miura-docker-',dir=DOCKER_SUDO.parent,delete=False) as f:
         f.write(DOCKER_SUDO_CONTENT);tmp=f.name
     try:
@@ -261,6 +439,7 @@ def docker_permission(enable):
     DOCKER_MARK.write_text('enabled\n')
     os.chown(DOCKER_MARK,0,0)
     os.chmod(DOCKER_MARK,0o600)
+    _write_public_status(DOCKER_STATUS_MARK, 'enabled\n')
     print('Docker SSH autorizado exclusivamente mediante broker restringido. No se cambia Docker, SSH ni el firewall.')
 
 
@@ -452,6 +631,8 @@ def main():
     al.add_argument('public_key', help='Clave pública ed25519 completa, con comillas simples')
     s.add_parser('docker-enable')
     s.add_parser('docker-disable')
+    s.add_parser('docker-local-enable')
+    s.add_parser('docker-local-disable')
     revo = s.add_parser('revoke')
     revo.add_argument('public_key')
     args = p.parse_args()
@@ -461,6 +642,8 @@ def main():
     if args.action == 'allow': return allow(args.public_key)
     if args.action == 'docker-enable': return docker_permission(True)
     if args.action == 'docker-disable': return docker_permission(False)
+    if args.action == 'docker-local-enable': return docker_local_permission(True)
+    if args.action == 'docker-local-disable': return docker_local_permission(False)
     if args.action == 'revoke': return revoke(args.public_key)
     if args.action == 'add': return add(args.name, args.host, args.port)
     if args.action == 'remove': return remove(args.name)

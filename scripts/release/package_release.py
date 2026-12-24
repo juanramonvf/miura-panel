@@ -119,7 +119,10 @@ def test_demo_install(installer: pathlib.Path, version: str) -> None:
                      "server-dashboard-collector.timer", "server-dashboard-admin.service",
                      "server-dashboard-admin-local-update.service",
                      "server-dashboard-admin-update-trigger.socket",
-                     "server-dashboard-admin-update-trigger@.service"):
+                     "server-dashboard-admin-update-trigger@.service",
+                     "server-dashboard-docker-action.service",
+                     "server-dashboard-docker-updates.service",
+                     "server-dashboard-docker-updates.timer"):
             if not (prefix / "etc/systemd/system" / unit).is_file():
                 fail(f"no se generó la unidad {unit}")
         analyzer = shutil.which("systemd-analyze")
@@ -130,7 +133,10 @@ def test_demo_install(installer: pathlib.Path, version: str) -> None:
             "server-dashboard-collector.timer", "server-dashboard-admin.service",
             "server-dashboard-admin-local-update.service",
             "server-dashboard-admin-update-trigger.socket",
-            "server-dashboard-admin-update-trigger@.service")]
+            "server-dashboard-admin-update-trigger@.service",
+            "server-dashboard-docker-action.service",
+            "server-dashboard-docker-updates.service",
+            "server-dashboard-docker-updates.timer")]
         subprocess.run([analyzer, "verify", *units], check=True)
         update_unit = (prefix / "etc/systemd/system/server-dashboard-admin-local-update.service").read_text(encoding="utf-8")
         if "ExecStart=/usr/bin/python3 /usr/local/sbin/spanish-empire-panel-update --fleet-apply\n" not in update_unit:

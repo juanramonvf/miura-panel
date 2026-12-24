@@ -11,7 +11,7 @@ CURRENT_VERSION = json.loads((ROOT / "version.json").read_text(encoding="utf-8")
 TARGET = pathlib.Path(os.environ.get(
     "MIURA_INSTALLER_PATH", ROOT / "dist" / f"install-spanish-empire-panel-v{CURRENT_VERSION}.sh"
 )).resolve()
-VERSIONS = ("1.0.39", "1.0.43", "1.0.48", "1.0.49")
+VERSIONS = ("1.0.39", "1.0.43", "1.0.48", "1.0.49", "1.0.50", "1.0.51")
 
 
 class ReleaseUpgradeMatrixTests(unittest.TestCase):

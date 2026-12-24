@@ -9,6 +9,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
@@ -22,6 +23,7 @@ STATE_DIR = Path("/var/lib/server-dashboard")
 DATA_FILE = WEB_DIR / "data.json"
 HISTORY_FILE = WEB_DIR / "history.json"
 REPORT_FILE = STATE_DIR / "report.txt"
+DOCKER_UPDATER_STATUS = STATE_DIR / "docker-updater-enabled"
 CONFIG_FILE = Path("/etc/server-dashboard.conf")
 PUBLIC_IP_CACHE = STATE_DIR / "public-ip.json"
 WEATHER_CACHE = STATE_DIR / "weather.json"
@@ -317,31 +319,38 @@ def vpn_addresses():
     return result
 
 
+def _atomic_write(path, data, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    delay = 0.15
+    for attempt in range(6):
+        tmp = None
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+            return
+        except OSError:
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+            if attempt == 5:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 1.0)
+
+
 def atomic_json(path, obj):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
-            f.write("\n")
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+    data = (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    _atomic_write(path, data, 0o644)
 
 
-def atomic_text(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+def atomic_text(path, text, mode=0o644):
+    _atomic_write(path, text.encode("utf-8"), mode)
 
 
 def human_bytes(n):
@@ -711,6 +720,10 @@ def main():
     smart = smart_devices()
     docker = docker_status()
     docker["updater_enabled"] = DASHBOARD_DOCKER_UPDATER
+    try:
+        atomic_text(DOCKER_UPDATER_STATUS, "1\n" if DASHBOARD_DOCKER_UPDATER else "0\n", 0o644)
+    except OSError as exc:
+        print(f"Aviso: no se pudo actualizar el estado Docker local: {exc}", file=sys.stderr)
     failed = failed_services()
     updates, update_details, deferred_updates, deferred_update_details = apt_updates()
     iface = default_iface()

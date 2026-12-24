@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import pathlib
 import re
 import sys
@@ -117,11 +118,11 @@ class InstallerAndUiRegressionTests(unittest.TestCase):
         self.assertTrue(anchors)
         self.assertLessEqual(anchors, {"actualizaciones", "docker", "https", "recuperacion", "servidores", "ssh"})
 
-    def test_development_version_is_not_published_v1049_label(self):
-        self.assertIn('"version": "1.0.51"', (ROOT / "version.json").read_text(encoding="utf-8"))
+    def test_development_version_label_matches_version_json(self):
+        version = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["version"]
         index = (ROOT / "index.html").read_text(encoding="utf-8")
-        self.assertIn('<span class="sep-ver">v1.0.51</span>', index)
-        self.assertIn("const installedAtLoad='1.0.51';", index)
+        self.assertIn(f'<span class="sep-ver">v{version}</span>', index)
+        self.assertIn(f"const installedAtLoad='{version}';", index)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,9 @@ CONFIG_PATH = "/etc/server-dashboard.conf"
 UNITS = ("server-dashboard-web.service", "server-dashboard-collector.service",
          "server-dashboard-collector.timer", "server-dashboard-admin.service",
          "server-dashboard-admin-local-update.service", "server-dashboard-admin-update-trigger.socket",
-         "server-dashboard-admin-update-trigger@.service")
+         "server-dashboard-admin-update-trigger@.service",
+         "server-dashboard-docker-action.service", "server-dashboard-docker-updates.service",
+         "server-dashboard-docker-updates.timer")
 ALIASES = ("server-dashboard-collect.py", "server-dashboard-live.py", "server-dashboard-admin.py",
            "miura-panel-admin-setup", "sep-admin-fleet.py", "miura-panel-fleet",
            "miura-panel-fleet-docker", "spanish-empire-panel-fleet-receiver",
