@@ -32,6 +32,9 @@ MANAGED_UNITS = (
     "server-dashboard-collect.timer",
     "server-dashboard-collector.service",
     "server-dashboard-collector.timer",
+    "server-dashboard-docker-action.service",
+    "server-dashboard-docker-updates.service",
+    "server-dashboard-docker-updates.timer",
     "server-dashboard-admin.service",
     "server-dashboard-admin-local-update.service",
     "server-dashboard-admin-update-trigger.socket",
@@ -955,6 +958,7 @@ def restore_unit_states(root: os.PathLike[str] | str, backup: os.PathLike[str] |
                 "server-dashboard-web.service", "server-dashboard-admin.service",
                 "server-dashboard-collect.timer", "server-dashboard-collector.timer",
                 "server-dashboard-admin-update-trigger.socket",
+                "server-dashboard-docker-action.service", "server-dashboard-docker-updates.timer",
             }
             action = "restart" if unit in restart_units else "start"
             output, status = _systemctl(None, action, unit)

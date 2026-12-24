@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 import datetime as dt
 import glob
+import grp
 import hashlib
 import ipaddress
 import json
 import os
 import platform
+import pwd
+import stat
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
@@ -22,6 +26,13 @@ STATE_DIR = Path("/var/lib/server-dashboard")
 DATA_FILE = WEB_DIR / "data.json"
 HISTORY_FILE = WEB_DIR / "history.json"
 REPORT_FILE = STATE_DIR / "report.txt"
+DOCKER_UPDATER_STATUS = Path("/var/lib/miura-panel-status/docker-updater-enabled")
+try:
+    READ_GID = grp.getgrnam("server-dashboard-read").gr_gid
+except KeyError:
+    READ_GID = None
+WEB_FILE_MODE = stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP
+PRIVATE_FILE_MODE = stat.S_IRUSR | stat.S_IWUSR
 CONFIG_FILE = Path("/etc/server-dashboard.conf")
 PUBLIC_IP_CACHE = STATE_DIR / "public-ip.json"
 WEATHER_CACHE = STATE_DIR / "weather.json"
@@ -317,31 +328,53 @@ def vpn_addresses():
     return result
 
 
+def _atomic_write(path, data, mode=WEB_FILE_MODE, gid=None, owner_uid=0):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    owner_gid = READ_GID if gid is None else gid
+    target_mode = WEB_FILE_MODE if mode == WEB_FILE_MODE else PRIVATE_FILE_MODE
+    delay = 0.15
+    for attempt in range(6):
+        tmp = None
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+            if owner_gid is not None:
+                os.chown(tmp, owner_uid, owner_gid)
+                os.chmod(tmp, target_mode)
+            else:
+                os.chown(tmp, owner_uid, 0)
+                os.chmod(tmp, PRIVATE_FILE_MODE)
+            os.replace(tmp, path)
+            return
+        except OSError:
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+            if attempt == 5:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 1.0)
+
+
 def atomic_json(path, obj):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
-            f.write("\n")
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+    data = (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    _atomic_write(path, data, WEB_FILE_MODE)
 
 
-def atomic_text(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+def atomic_text(path, text, mode=WEB_FILE_MODE, gid=None, owner_uid=0):
+    _atomic_write(path, text.encode("utf-8"), mode, gid, owner_uid)
+
+
+def docker_status_target():
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+        account = pwd.getpwnam("sep-fleet")
+    except KeyError:
+        return DOCKER_UPDATER_STATUS, 0, 0
+    return DOCKER_UPDATER_STATUS, account.pw_uid, account.pw_gid
 
 
 def human_bytes(n):
@@ -711,6 +744,15 @@ def main():
     smart = smart_devices()
     docker = docker_status()
     docker["updater_enabled"] = DASHBOARD_DOCKER_UPDATER
+    try:
+        status_path, status_uid, status_gid = docker_status_target()
+        atomic_text(
+            status_path,
+            "1\n" if DASHBOARD_DOCKER_UPDATER else "0\n",
+            mode=PRIVATE_FILE_MODE, gid=status_gid, owner_uid=status_uid,
+        )
+    except OSError as exc:
+        print(f"Aviso: no se pudo actualizar el estado Docker local: {exc}", file=sys.stderr)
     failed = failed_services()
     updates, update_details, deferred_updates, deferred_update_details = apt_updates()
     iface = default_iface()

@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.0.52
+
+- Gestión Docker opcional con unidades oficiales para el broker restringido y el actualizador de versiones; el instalador las instala desactivadas y solo las activa mediante el opt-in local existente (`DASHBOARD_DOCKER_UPDATER=1` y `miura-panel-fleet docker-local-enable`). El reinicio coordinado tras el intercambio atómico del árbol web elimina el namespace obsoleto del broker y el fallo transitorio del colector.
+- Soporte de `com.docker.compose.project.environment_file`: los archivos de entorno externos, múltiples archivos Compose y variables se validan dentro de raíces autorizadas y se pasan a Compose.
+- Comprobación de versiones acotada: timeouts por petición y por tanda, reintentos breves ante 429/errores transitorios, backoff y degradación a última información conocida sin bloquear el panel.
+- Actualizaciones con backup previo obligatorio y verificable: estrategias `sqlite`, `postgres`, `mariadb` y `none` (con confirmación explícita), manifiesto SHA-256, comprobación de espacio y bloqueo claro si no hay estrategia fiable. No se restauran datos automáticamente sin garantía.
+- Detección de cambios mayores, imágenes republicadas bajo la misma etiqueta, digest fijados, configuraciones variables y contenedores detenidos. Orden por dependencias Compose, una sola operación simultánea, healthchecks con espera acotada, rollback de compose/imagen/estado y resultados por operación.
+- `docker-probe` distingue actualizador desactivado, falta de autorización remota, permisos insuficientes, componentes ausentes, Docker ausente y errores del broker; nuevos comandos `docker-local-enable`/`docker-local-disable` y marcadores legibles para el receptor.
+- Correcciones de auditoría real: socket `root:server-dashboard-read`, receptor `root:sep-fleet 0750` al ejecutar `allow`, indicador de estado no secreto propiedad de `sep-fleet` y modo `0600` dentro de `/var/lib/miura-panel-status/` (directorio root), y rechazo de `.env` simbólico, etiquetas Compose inválidas, rutas fuera de raíz e identificadores de base de datos con prefijo de opción.
+- Rollback de datos seguro: las actualizaciones con estrategia de datos que fallan tras recrear el contenedor detienen el servicio y no arrancan la imagen anterior; se marca `manual_recovery`/«Recuperación manual requerida» con backup, instrucciones y marcador. Se valida la cobertura real de la estrategia frente a montajes persistentes y nunca se declara exitoso un rollback con datos sin recuperar.
+- Mensaje del instalador sobre HTTPS administrativo corregido para reflejar el servicio real; diagnóstico claro de bind/allowlist y ayuda contextual de backups, migraciones, rollback y Docker remoto.
+
 ## v1.0.51
 
 - Corregida la captura de estado de unidades systemd inexistentes u opcionales: se consulta `LoadState`/`UnitFileState`/`ActiveState` mediante `systemctl show`, se distinguen `not-found`, `disabled`, `static`, activas y `masked`, y no se ocultan errores reales de systemd. El rollback omite operaciones sobre unidades que no existían.
