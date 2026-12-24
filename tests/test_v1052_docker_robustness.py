@@ -305,7 +305,9 @@ class BackupTests(unittest.TestCase):
     def test_sqlite_backup_is_consistent_and_manifested(self):
         with tempfile.TemporaryDirectory() as temp:
             base = pathlib.Path(temp)
-            db = base / "service.db"
+            data = base / "data"
+            data.mkdir()
+            db = data / "service.db"
             conn = sqlite3.connect(db)
             conn.execute("create table items(id integer primary key, value text)")
             conn.execute("insert into items(value) values ('a'),('b')")
@@ -320,8 +322,15 @@ class BackupTests(unittest.TestCase):
                 "MIURA_DOCKER_BACKUP_CONFIG": str(cfg),
                 "MIURA_DOCKER_BACKUP_DIR": str(backup_root),
             }):
-                manifest = action.prepare_update_backup("demo", "jobfixture")
+                manifest = action.prepare_update_backup(
+                    "demo", "jobfixture",
+                    container_info={"Mounts": [{
+                        "Type": "bind", "Source": str(data), "Destination": "/data", "RW": True
+                    }]},
+                )
             self.assertEqual(manifest["strategy"], "sqlite")
+            self.assertEqual(manifest["restore"]["target_path"], str(db.resolve()))
+            self.assertEqual(manifest["coverage"]["covered"], [str(db.resolve())])
             bdir = pathlib.Path(manifest["path"])
             restored = sqlite3.connect(bdir / "database.sqlite")
             try:
@@ -332,6 +341,89 @@ class BackupTests(unittest.TestCase):
             saved = json.loads((bdir / "manifest.json").read_text(encoding="utf-8"))
             digest = hashlib.sha256((bdir / "database.sqlite").read_bytes()).hexdigest()
             self.assertEqual(saved["files"][0]["sha256"], digest)
+            self.assertEqual(saved["restore"]["target_path"], str(db.resolve()))
+
+    def test_none_strategy_with_persistent_mount_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp)
+            cfg = base / "backups.json"
+            cfg.write_text(json.dumps({"containers": {
+                "demo": {"strategy": "none", "acknowledge": True}
+            }}), encoding="utf-8")
+            with patch.dict(os.environ, {
+                "MIURA_DOCKER_BACKUP_CONFIG": str(cfg),
+                "MIURA_DOCKER_BACKUP_DIR": str(base / "backups"),
+            }):
+                with self.assertRaisesRegex(RuntimeError, "none no cubre datos persistentes"):
+                    action.prepare_update_backup(
+                        "demo", "jobfixture",
+                        container_info={"Mounts": [{
+                            "Type": "bind", "Source": str(base), "Destination": "/data", "RW": True
+                        }]},
+                    )
+
+    def test_sqlite_coverage_rejects_extra_files_and_foreign_mounts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp)
+            data = base / "data"
+            data.mkdir()
+            db = data / "service.db"
+            sqlite3.connect(db).close()
+            (data / "uploads").mkdir()
+            cfg = base / "backups.json"
+            cfg.write_text(json.dumps({"containers": {
+                "demo": {"strategy": "sqlite", "path": str(db)}
+            }}), encoding="utf-8")
+            with patch.dict(os.environ, {
+                "MIURA_DOCKER_BACKUP_CONFIG": str(cfg),
+                "MIURA_DOCKER_BACKUP_DIR": str(base / "backups"),
+            }):
+                with self.assertRaisesRegex(RuntimeError, "datos no cubiertos"):
+                    action.prepare_update_backup(
+                        "demo", "jobfixture",
+                        container_info={"Mounts": [{
+                            "Type": "bind", "Source": str(data), "Destination": "/data", "RW": True
+                        }]},
+                    )
+                (data / "uploads").rmdir()
+                with self.assertRaisesRegex(RuntimeError, "no cubre los montajes persistentes"):
+                    action.prepare_update_backup(
+                        "demo", "jobfixture",
+                        container_info={"Mounts": [
+                            {"Type": "bind", "Source": str(data), "Destination": "/data", "RW": True},
+                            {"Type": "bind", "Source": str(base), "Destination": "/extra", "RW": True},
+                        ]},
+                    )
+                elsewhere = base / "elsewhere"
+                elsewhere.mkdir()
+                with self.assertRaisesRegex(RuntimeError, "no está dentro de un montaje persistente"):
+                    action.prepare_update_backup(
+                        "demo", "jobfixture",
+                        container_info={"Mounts": [{
+                            "Type": "bind", "Source": str(elsewhere),
+                            "Destination": "/data", "RW": True
+                        }]},
+                    )
+
+    def test_database_strategy_rejects_target_with_persistent_mounts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp)
+            cfg = base / "backups.json"
+            cfg.write_text(json.dumps({"containers": {
+                "app": {"strategy": "postgres", "container": "app-db",
+                        "database": "app", "user": "app"}
+            }}), encoding="utf-8")
+            with patch.dict(os.environ, {
+                "MIURA_DOCKER_BACKUP_CONFIG": str(cfg),
+                "MIURA_DOCKER_BACKUP_DIR": str(base / "backups"),
+            }):
+                with self.assertRaisesRegex(RuntimeError, "solo cubre la base"):
+                    action.prepare_update_backup(
+                        "app", "jobfixture",
+                        container_info={"Mounts": [{
+                            "Type": "bind", "Source": str(base), "Destination": "/uploads", "RW": True
+                        }]},
+                    )
 
     def test_missing_backup_plan_blocks_update(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -491,7 +583,7 @@ class UpdateFlowTests(unittest.TestCase):
         }
         info = {"name": "demo", "service": "demo", "workdir": "/srv/demo",
                 "base": ["docker", "compose"], "running": True, "files": [], "env_files": []}
-        before = {"Image": "sha256:oldid", "Config": {"Image": "example/demo:1.0.0"},
+        before = {"Id": "old-container", "Image": "sha256:oldid", "Config": {"Image": "example/demo:1.0.0"},
                   "State": {"Running": True}}
         calls = []
         with tempfile.TemporaryDirectory() as temp:
@@ -520,13 +612,142 @@ class UpdateFlowTests(unittest.TestCase):
                     patch.object(action, "append_job", return_value=None), \
                     patch.object(action, "recreate", side_effect=fake_recreate), \
                     patch.object(action, "wait_container_health", side_effect=fake_wait), \
-                    patch.object(action, "rollback_service", side_effect=fake_rollback):
+                    patch.object(action, "rollback_service", side_effect=fake_rollback), \
+                    patch.object(action, "_current_container_id", return_value="new-container"), \
+                    patch.object(action, "_container_exists", return_value=True), \
+                    patch.object(action, "RECOVERY_DIR", pathlib.Path(temp) / "recovery"):
                 with self.assertRaisesRegex(RuntimeError, "unhealthy"):
                     action.update_service("demo", "job1")
         self.assertEqual(calls, ["recreate", "health", "rollback"])
         self.assertEqual(len(action.jobs["job1"]["results"]), 1)
         self.assertFalse(action.jobs["job1"]["results"][0]["ok"])
         self.assertEqual(action.jobs["job1"]["results"][0]["stage"], "update")
+        self.assertTrue(action.jobs["job1"]["results"][0]["rollback_ok"])
+
+    def test_data_migration_failure_stops_service_and_requires_manual_recovery(self):
+        row = {
+            "name": "demo", "update": True, "actionable": True, "action_mode": "pull_only",
+            "latest": "2.0.0", "remote_tag": None,
+        }
+        info = {"name": "demo", "service": "demo", "workdir": "/srv/demo",
+                "base": ["docker", "compose"], "running": True, "files": [], "env_files": []}
+        before = {"Id": "old-container", "Image": "sha256:oldid",
+                  "Config": {"Image": "example/demo:1.0.0"}, "State": {"Running": True}}
+        calls = []
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp)
+            config = base / "server-dashboard.conf"
+            config.write_text('DASHBOARD_DOCKER_HEALTH_TIMEOUT="5"\n', encoding="utf-8")
+            recovery_dir = base / "recovery"
+            bdir = base / "backup"
+            bdir.mkdir()
+            (bdir / "manifest.json").write_text('{"ok": true}\n', encoding="utf-8")
+            manifest = {
+                "strategy": "sqlite", "path": str(bdir),
+                "restore": {"strategy": "sqlite", "file": "database.sqlite",
+                            "target_path": "/data/app.db"},
+                "coverage": {"covered": ["/data/app.db"]},
+            }
+            action.jobs.clear()
+            action.jobs["job1"] = {
+                "job_id": "job1", "action": "update_one", "container": "demo",
+                "state": "queued", "created_at": 0, "started_at": None,
+                "finished_at": None, "current": None, "done": 0, "total": 1,
+                "failures": [], "results": [], "log": [],
+            }
+            def fake_recreate(*_args, **_kwargs):
+                calls.append("recreate")
+            def fake_wait(*_args, **_kwargs):
+                calls.append("health")
+                raise RuntimeError("healthcheck unhealthy")
+            def fake_stop(*_args, **_kwargs):
+                calls.append("stop")
+                return True
+            def fake_restore(*_args, **_kwargs):
+                calls.append("restore-artifacts")
+            with patch.object(action, "CONFIG_FILE", config), \
+                    patch.object(action, "version_row", return_value=row), \
+                    patch.object(action, "compose_info", return_value=info), \
+                    patch.object(action, "docker_inspect", return_value=before), \
+                    patch.object(action, "prepare_update_backup", return_value=manifest), \
+                    patch.object(action, "append_job", return_value=None), \
+                    patch.object(action, "recreate", side_effect=fake_recreate), \
+                    patch.object(action, "wait_container_health", side_effect=fake_wait), \
+                    patch.object(action, "_current_container_id", return_value="new-container"), \
+                    patch.object(action, "_container_exists", return_value=True), \
+                    patch.object(action, "_stop_service_for_recovery", side_effect=fake_stop), \
+                    patch.object(action, "restore_update_artifacts", side_effect=fake_restore), \
+                    patch.object(action, "rollback_service",
+                                 side_effect=AssertionError("no debe arrancar la versión anterior")), \
+                    patch.object(action, "RECOVERY_DIR", recovery_dir):
+                with self.assertRaisesRegex(RuntimeError, "unhealthy"):
+                    action.update_service("demo", "job1")
+            marker = recovery_dir / "demo.json"
+            record = json.loads(marker.read_text(encoding="utf-8"))
+            self.assertEqual(record["status"], "manual_recovery_required")
+            self.assertEqual(record["backup"], str(bdir))
+            self.assertTrue(record["service_stopped"])
+            self.assertTrue(any(str(bdir) in step for step in record["instructions"]))
+            self.assertTrue(any("PRAGMA integrity_check" in step for step in record["instructions"]))
+            result = action.jobs["job1"]["results"][0]
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["status"], "manual_recovery_required")
+            self.assertTrue(result["manual_recovery"])
+            self.assertFalse(result["data_recovered"])
+            self.assertFalse(result["rollback_ok"])
+            self.assertEqual(result["backup"], str(bdir))
+            self.assertEqual(result["recovery_marker"], str(marker))
+            self.assertEqual(calls, ["recreate", "health", "stop", "restore-artifacts"])
+            with patch.object(action, "RECOVERY_DIR", recovery_dir), \
+                    patch.object(action, "version_row",
+                                 side_effect=AssertionError("no debe continuar con marcador")):
+                with self.assertRaisesRegex(RuntimeError, "Recuperación manual requerida"):
+                    action.update_service("demo", "job1")
+        action.jobs.clear()
+
+    def test_worker_marks_manual_recovery_state(self):
+        with tempfile.TemporaryDirectory() as temp:
+            action.jobs.clear()
+            action.jobs["job1"] = {
+                "job_id": "job1", "action": "update_one", "container": "demo",
+                "state": "queued", "created_at": 0, "started_at": None,
+                "finished_at": None, "current": None, "done": 0, "total": 1,
+                "failures": [], "results": [], "log": [],
+            }
+            def fake_update(name, job_id):
+                action.append_result(job_id, name, False, status="manual_recovery_required",
+                                     manual_recovery=True)
+                raise RuntimeError("healthcheck unhealthy")
+            with patch.object(action, "LOG", pathlib.Path(temp) / "docker-actions.log"), \
+                    patch.object(action, "update_service", side_effect=fake_update), \
+                    patch.object(action, "refresh_versions", return_value=None):
+                action.worker("job1", "update_one", "demo")
+            self.assertEqual(action.jobs["job1"]["state"], "manual_recovery")
+            action.jobs.clear()
+
+    def test_docker_updates_marks_inventory_manual_recovery_from_marker(self):
+        with tempfile.TemporaryDirectory() as temp:
+            recdir = pathlib.Path(temp)
+            marker = recdir / "demo.json"
+            marker.write_text(json.dumps({
+                "status": "manual_recovery_required",
+                "backup": "/var/backups/miura-docker/20261224-1-demo",
+                "backup_strategy": "sqlite",
+                "previous_image": "example/demo:1.0.0",
+                "failed_image": "example/demo:2.0.0",
+                "instructions": ["Mantén detenido el servicio", "Restaura la base"],
+            }), encoding="utf-8")
+            (recdir / "immich_server.json").write_text(marker.read_text(encoding="utf-8"), encoding="utf-8")
+            with patch.object(updates, "RECOVERY_DIR", recdir):
+                row = updates.check_one({"name": "demo", "status": "Exited (1)",
+                                         "image": "example/demo:2.0.0"})
+                group = updates.check_immich_group()
+            self.assertEqual(row["check"], "manual_recovery")
+            self.assertFalse(row["actionable"])
+            self.assertEqual(row["recovery_backup"], "/var/backups/miura-docker/20261224-1-demo")
+            self.assertEqual(len(row["recovery_instructions"]), 2)
+            self.assertEqual(group["check"], "manual_recovery")
+            self.assertFalse(group["actionable"])
 
     def test_second_concurrent_job_is_rejected(self):
         action.jobs.clear()

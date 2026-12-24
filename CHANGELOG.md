@@ -9,6 +9,7 @@
 - Detección de cambios mayores, imágenes republicadas bajo la misma etiqueta, digest fijados, configuraciones variables y contenedores detenidos. Orden por dependencias Compose, una sola operación simultánea, healthchecks con espera acotada, rollback de compose/imagen/estado y resultados por operación.
 - `docker-probe` distingue actualizador desactivado, falta de autorización remota, permisos insuficientes, componentes ausentes, Docker ausente y errores del broker; nuevos comandos `docker-local-enable`/`docker-local-disable` y marcadores legibles para el receptor.
 - Correcciones de auditoría real: socket `root:server-dashboard-read`, receptor `root:sep-fleet 0750` al ejecutar `allow`, indicador de estado no secreto propiedad de `sep-fleet` y modo `0600` dentro de `/var/lib/miura-panel-status/` (directorio root), y rechazo de `.env` simbólico, etiquetas Compose inválidas, rutas fuera de raíz e identificadores de base de datos con prefijo de opción.
+- Rollback de datos seguro: las actualizaciones con estrategia de datos que fallan tras recrear el contenedor detienen el servicio y no arrancan la imagen anterior; se marca `manual_recovery`/«Recuperación manual requerida» con backup, instrucciones y marcador. Se valida la cobertura real de la estrategia frente a montajes persistentes y nunca se declara exitoso un rollback con datos sin recuperar.
 - Mensaje del instalador sobre HTTPS administrativo corregido para reflejar el servicio real; diagnóstico claro de bind/allowlist y ayuda contextual de backups, migraciones, rollback y Docker remoto.
 
 ## v1.0.51

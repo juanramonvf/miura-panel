@@ -469,11 +469,12 @@ async function remoteDockerQuery(){
       const name=document.createElement('strong');name.textContent=entry.name||entry.id||'Contenedor';box.appendChild(name);
       const meta=document.createElement('small');meta.textContent='Instalada: '+(entry.installed||'N/D')+' · Candidata: '+(entry.latest||'N/D');box.appendChild(meta);
       if(entry.reason){const note=document.createElement('small');note.textContent=entry.reason;box.appendChild(note)}
+      if(Array.isArray(entry.recovery_instructions)&&entry.recovery_instructions.length){const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Instrucciones de recuperación manual';const pre=document.createElement('pre');pre.className='code';pre.textContent=entry.recovery_instructions.join('\n');details.append(summary,pre);box.appendChild(details)}
       const button=document.createElement('button');button.type='button';
       if(entry.update===true&&entry.actionable===true){
         button.textContent=group?'Actualizar grupo':'Actualizar contenedor';
         button.addEventListener('click',()=>remoteDockerStart(group?'update_group':'update_one',group?{group:'immich'}:{container:entry.name}));
-      }else{button.textContent=entry.check==='blocked'?'Bloqueado: falta backup':entry.check==='major'?'Cambio mayor manual':entry.update?'Revisión manual':'Sin actualización';button.disabled=true}
+      }else{button.textContent=entry.check==='manual_recovery'?'Recuperación manual requerida':entry.check==='blocked'?'Bloqueado: falta backup':entry.check==='major'?'Cambio mayor manual':entry.update?'Revisión manual':'Sin actualización';button.disabled=true}
       box.appendChild(button);return box;
     };
     const target=$('#remoteDockerRows');for(const g of groups)target.appendChild(make(g,true));for(const c of rows)target.appendChild(make(c));
@@ -497,8 +498,8 @@ async function remoteDockerTrack(){
   try{
     const d=await remoteDockerRpc('status',{job_id:remoteDockerJob}),job=d.job||{};$('#remoteDockerLog').textContent=(job.log||[]).join('\n')||job.state||'Esperando resultados';
     remoteDockerSay('Estado: '+(job.state||'N/D')+' · '+(job.done||0)+' / '+(job.total||'?'));
-    if(['done','error','finished','complete'].includes(job.state)){
-      const finished=job.state;remoteDockerJob=null;remoteDockerButtons(false);remoteDockerSay(finished==='error'?'Actualización con errores; consulta el registro.':'Trabajo finalizado. Consulta el registro y vuelve a comprobar Docker.',finished==='error');return;
+    if(['done','error','finished','complete','manual_recovery'].includes(job.state)){
+      const finished=job.state;remoteDockerJob=null;remoteDockerButtons(false);remoteDockerSay(finished==='manual_recovery'?'Recuperación manual requerida; consulta el registro y el backup verificado.':finished==='error'?'Actualización con errores; consulta el registro.':'Trabajo finalizado. Consulta el registro y vuelve a comprobar Docker.',finished==='error'||finished==='manual_recovery');return;
     }
     remoteDockerPoll=setTimeout(remoteDockerTrack,1750);
   }catch(e){remoteDockerJob=null;remoteDockerButtons(false);remoteDockerSay(e.message,true)}

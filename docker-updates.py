@@ -22,6 +22,7 @@ SKOPEO_BIN = shutil.which("skopeo") or "/usr/bin/skopeo"
 
 CONFIG_FILE = Path("/etc/server-dashboard.conf")
 BACKUP_CONFIG_FILE = Path("/etc/spanish-empire-panel/docker-backups.json")
+RECOVERY_DIR = Path(os.environ.get("MIURA_DOCKER_RECOVERY_DIR", "/var/lib/server-dashboard/docker-recovery"))
 DEFAULT_CHECK_TIMEOUT = 180
 DEFAULT_NET_TIMEOUT = 12
 DEFAULT_TAGS_TIMEOUT = 15
@@ -335,6 +336,20 @@ def backup_plan_status(name, config=None):
     return True, strategy, "backup configurado"
 
 
+def load_recovery(name):
+    path = RECOVERY_DIR / f"{name}.json"
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or raw.get("status") != "manual_recovery_required":
+        return None
+    raw["marker"] = str(path)
+    return raw
+
+
 def _environment_files(container_json):
     labels = ((container_json.get("Config") or {}).get("Labels") or {})
     raw = str(labels.get("com.docker.compose.project.environment_file") or "").strip()
@@ -550,6 +565,26 @@ def check_immich_group():
         "backup_configured": None, "backup_strategy": None, "major_update": False,
         "members": ["immich_server", "immich_machine_learning"],
     }
+    recovery = load_recovery("immich_server")
+    if recovery:
+        group.update({
+            "installed": recovery.get("previous_image") or "N/D",
+            "latest": recovery.get("failed_image") or "N/D",
+            "update": True,
+            "actionable": False,
+            "bulk_allowed": False,
+            "check": "manual_recovery",
+            "reason": (
+                "Recuperación manual requerida · servicios detenidos · "
+                f"backup {recovery.get('backup')} · marcador {recovery.get('marker')}"
+            ),
+            "backup_configured": True,
+            "backup_strategy": recovery.get("backup_strategy"),
+            "recovery_backup": recovery.get("backup"),
+            "recovery_instructions": recovery.get("instructions") or [],
+            "recovery_marker": recovery.get("marker"),
+        })
+        return group
     try:
         immich_dir = compose_workdir("immich_server")
         immich_env = immich_dir / ".env"
@@ -647,7 +682,28 @@ def check_one(row):
         "installed_image": None, "installed_digest": None,
         "candidate_image": None, "candidate_digest": None,
         "backup_configured": None, "backup_strategy": None, "major_update": False,
+        "recovery_backup": None, "recovery_instructions": [], "recovery_marker": None,
     }
+    recovery = load_recovery(name)
+    if recovery:
+        result.update({
+            "installed": recovery.get("previous_image") or "N/D",
+            "latest": recovery.get("failed_image") or "N/D",
+            "update": True,
+            "actionable": False,
+            "bulk_allowed": False,
+            "check": "manual_recovery",
+            "reason": (
+                "Recuperación manual requerida · servicios detenidos · "
+                f"backup {recovery.get('backup')} · marcador {recovery.get('marker')}"
+            ),
+            "backup_configured": True,
+            "backup_strategy": recovery.get("backup_strategy"),
+            "recovery_backup": recovery.get("backup"),
+            "recovery_instructions": recovery.get("instructions") or [],
+            "recovery_marker": recovery.get("marker"),
+        })
+        return result
     if name in ("immich_server", "immich_machine_learning") and _immich_group:
         result["installed"] = _immich_group.get("installed", "N/D")
         result["latest"] = _immich_group.get("latest", "N/D")

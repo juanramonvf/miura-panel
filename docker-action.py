@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import socketserver
@@ -22,6 +23,8 @@ LOG = Path("/var/lib/server-dashboard/docker-actions.log")
 COMPOSE_BACKUPS = Path("/var/lib/server-dashboard/compose-backups")
 BACKUP_ROOT = Path(os.environ.get("MIURA_DOCKER_BACKUP_DIR", "/var/backups/miura-docker"))
 BACKUP_CONFIG = Path(os.environ.get("MIURA_DOCKER_BACKUP_CONFIG", "/etc/spanish-empire-panel/docker-backups.json"))
+RECOVERY_DIR = Path(os.environ.get("MIURA_DOCKER_RECOVERY_DIR", "/var/lib/server-dashboard/docker-recovery"))
+RECOVERY_LABEL = "Recuperación manual requerida"
 HEALTH_TIMEOUT_DEFAULT = 180
 BACKUP_STRATEGIES = ("sqlite", "postgres", "mariadb", "none")
 
@@ -29,6 +32,7 @@ DOCKER_BIN = shutil.which("docker") or "/usr/bin/docker"
 WEB_GROUP = "server-dashboard-read"
 PROJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}\Z")
 SERVICE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 
 CONFIG_FILE = Path("/etc/server-dashboard.conf")
 
@@ -193,6 +197,125 @@ def _validate_backup_spec(name, spec):
     raise RuntimeError(f"Estrategia de backup no soportada para {name}")
 
 
+def _writable_mounts(container):
+    mounts = []
+    for item in (container or {}).get("Mounts") or []:
+        if not isinstance(item, dict) or item.get("RW") is False:
+            continue
+        source = item.get("Source")
+        destination = item.get("Destination")
+        if isinstance(source, str) and source and isinstance(destination, str) and destination:
+            mounts.append(item)
+    return mounts
+
+
+def validate_backup_coverage(name, strategy, spec, container):
+    """Reject strategies that do not cover the writable persistent data.
+
+    A database dump only covers one logical database; a SQLite backup only
+    covers the selected database file. Other writable mounts or files in the
+    same mount are not covered and therefore block an automatic update.
+    """
+    mounts = _writable_mounts(container)
+    if strategy == "none":
+        if mounts:
+            details = ", ".join(str(m.get("Destination")) for m in mounts)
+            raise RuntimeError(
+                f"la estrategia none no cubre datos persistentes del contenedor {name}: {details}"
+            )
+        return {"writable_mounts": [], "covered": []}
+    if strategy == "sqlite":
+        db_path = Path(spec["path"]).resolve(strict=True)
+        resolved_mounts = []
+        for mount in mounts:
+            try:
+                source = Path(mount["Source"]).resolve(strict=True)
+            except OSError as exc:
+                raise RuntimeError(
+                    f"no se puede verificar la cobertura sqlite de {name} en "
+                    f"{mount.get('Destination')}: {exc}"
+                )
+            resolved_mounts.append((mount, source))
+        matched = [
+            (mount, source) for mount, source in resolved_mounts
+            if db_path == source or source in db_path.parents
+        ]
+        if matched:
+            primary_source = max((source for _mount, source in matched),
+                                 key=lambda value: len(str(value)))
+            primary = [(mount, source) for mount, source in matched if source == primary_source]
+            uncovered_mounts = [
+                mount for mount, source in resolved_mounts if source != primary_source
+            ]
+            matched = primary
+        else:
+            uncovered_mounts = [mount for mount, _source in resolved_mounts]
+        if not matched:
+            raise RuntimeError(
+                f"la base sqlite de {name} no está dentro de un montaje persistente "
+                "con escritura del contenedor; la copia no cubriría los datos afectados"
+            )
+        if uncovered_mounts:
+            details = ", ".join(str(m.get("Destination")) for m in uncovered_mounts)
+            raise RuntimeError(
+                f"la estrategia sqlite de {name} no cubre los montajes persistentes: {details}"
+            )
+        allowed_files = {
+            db_path,
+            Path(str(db_path) + "-wal"),
+            Path(str(db_path) + "-shm"),
+            Path(str(db_path) + "-journal"),
+        }
+        for mount, source in matched:
+            if not source.exists():
+                raise RuntimeError(
+                    f"no se puede verificar el contenido del montaje {mount.get('Destination')} de {name}"
+                )
+            if source.is_file():
+                if source != db_path:
+                    raise RuntimeError(f"la ruta sqlite de {name} no coincide con el archivo montado")
+                continue
+            if not source.is_dir():
+                raise RuntimeError(f"el montaje sqlite de {name} no es un archivo ni un directorio")
+            allowed_dirs = {source}
+            parent = db_path.parent
+            while parent == source or source in parent.parents:
+                allowed_dirs.add(parent)
+                if parent == source:
+                    break
+                parent = parent.parent
+            extras = []
+            for path in source.rglob("*"):
+                if path in allowed_files or path in allowed_dirs:
+                    continue
+                extras.append(str(path.relative_to(source)))
+                if len(extras) >= 8:
+                    break
+            if extras:
+                raise RuntimeError(
+                    f"la estrategia sqlite de {name} solo copia {db_path.name}; "
+                    f"hay datos no cubiertos en {mount.get('Destination')}: "
+                    + ", ".join(extras)
+                )
+        return {
+            "writable_mounts": [m.get("Destination") for m in mounts],
+            "covered": [str(db_path)],
+        }
+    if strategy in ("postgres", "mariadb"):
+        if mounts:
+            details = ", ".join(str(m.get("Destination")) for m in mounts)
+            raise RuntimeError(
+                f"la estrategia {strategy} de {name} solo cubre la base "
+                f"{spec.get('database')} del contenedor {spec.get('container')}; "
+                f"el contenedor tiene datos persistentes no cubiertos: {details}"
+            )
+        return {
+            "writable_mounts": [],
+            "covered": [f"{spec.get('container')}:{spec.get('database')}"],
+        }
+    raise RuntimeError(f"Estrategia de cobertura no soportada para {name}: {strategy}")
+
+
 def _stream_command_gzip(cmd, destination, timeout, secret="", env=None):
     destination = Path(destination)
     timed_out = {"value": False}
@@ -284,7 +407,7 @@ def _snapshot_service_config(info, bdir):
     return recorded
 
 
-def prepare_update_backup(name, job_id, info=None):
+def prepare_update_backup(name, job_id, info=None, container_info=None):
     """Create a verified, container-specific backup before mutating anything."""
     specs = _load_backup_specs()
     if name not in specs:
@@ -293,6 +416,9 @@ def prepare_update_backup(name, job_id, info=None):
             f"en {backup_config_path()}"
         )
     strategy, spec = _validate_backup_spec(name, specs[name])
+    if container_info is None:
+        container_info = docker_inspect(name)
+    coverage = validate_backup_coverage(name, strategy, spec, container_info)
     if strategy == "none":
         append_job(job_id, f"{name}: sin backup de datos (estrategia none declarada por el administrador); se conservará la configuración")
 
@@ -382,6 +508,18 @@ def prepare_update_backup(name, job_id, info=None):
         except Exception:
             source_image = ""
         config_files = _snapshot_service_config(info, bdir)
+        restore = {"strategy": strategy}
+        if strategy == "sqlite":
+            restore.update({"file": "database.sqlite", "target_path": spec["path"]})
+        elif strategy in ("postgres", "mariadb"):
+            restore.update({
+                "file": "database.sql.gz",
+                "container": spec["container"],
+                "database": spec["database"],
+                "user": spec["user"],
+            })
+            if spec.get("password_env"):
+                restore["password_env"] = spec["password_env"]
         manifest = {
             "container": name,
             "strategy": strategy,
@@ -389,6 +527,8 @@ def prepare_update_backup(name, job_id, info=None):
             "source_image": source_image,
             "files": files,
             "config_files": config_files,
+            "coverage": coverage,
+            "restore": restore,
         }
         manifest_path = bdir / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -401,6 +541,146 @@ def prepare_update_backup(name, job_id, info=None):
         return manifest
     except Exception as exc:
         raise RuntimeError(f"Backup previo de {name} falló; actualización bloqueada: {exc}")
+
+
+def recovery_path(name):
+    if not NAME.fullmatch(str(name)):
+        raise RuntimeError(f"Nombre de contenedor inválido para recuperación: {name}")
+    return RECOVERY_DIR / f"{name}.json"
+
+
+def read_recovery(name):
+    path = recovery_path(name)
+    if not path.exists() and not path.is_symlink():
+        return None
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError(f"Marcador de recuperación inválido: {path}")
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or raw.get("status") != "manual_recovery_required":
+        return None
+    raw["marker"] = str(path)
+    return raw
+
+
+def write_recovery(name, record):
+    directory = RECOVERY_DIR
+    if directory.is_symlink():
+        raise RuntimeError(f"Directorio de recuperación simbólico: {directory}")
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(directory, 0o700)
+    path = recovery_path(name)
+    if path.is_symlink():
+        raise RuntimeError(f"Marcador de recuperación simbólico: {path}")
+    fd, tmp = tempfile.mkstemp(prefix=".recovery-", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            fd = -1
+            handle.write(json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        if os.geteuid() == 0:
+            os.chown(tmp, 0, 0)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+        tmp = None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+    return path
+
+
+def recovery_instructions(name, manifest, info=None, services=None):
+    backup = Path(manifest["path"])
+    restore = manifest.get("restore") or {}
+    strategy = manifest.get("strategy")
+    steps = [
+        f"Mantén detenido el servicio {name}; no arranques la imagen anterior sobre datos posiblemente incompatibles.",
+        f"Copia verificada: {backup} (manifiesto {backup / 'manifest.json'}, con SHA-256).",
+    ]
+    if strategy == "sqlite":
+        target = str(restore.get("target_path") or "")
+        source = str(backup / "database.sqlite")
+        steps.append(
+            "Con el servicio detenido, restaura la base: "
+            f"sudo cp --preserve=mode,ownership {shlex.quote(source)} {shlex.quote(target)}"
+        )
+        steps.append(
+            f"Verifica la integridad: sqlite3 {shlex.quote(target)} "
+            "'PRAGMA integrity_check;' (debe responder ok)."
+        )
+    elif strategy == "postgres":
+        container = restore.get("container") or ""
+        database = restore.get("database") or ""
+        user = restore.get("user") or ""
+        password_env = restore.get("password_env")
+        if password_env:
+            steps.append(f"Exporta {password_env} como PGPASSWORD en el entorno de root antes de restaurar.")
+        exec_env = " -e PGPASSWORD" if password_env else ""
+        steps.append(
+            f"Restaura la base: gunzip -c {shlex.quote(str(backup / 'database.sql.gz'))} | "
+            f"docker exec -i{exec_env} {shlex.quote(str(container))} "
+            f"psql -U {shlex.quote(str(user))} -d {shlex.quote(str(database))}"
+        )
+    elif strategy == "mariadb":
+        container = restore.get("container") or ""
+        database = restore.get("database") or ""
+        user = restore.get("user") or ""
+        password_env = restore.get("password_env")
+        if password_env:
+            steps.append(f"Exporta {password_env} como MYSQL_PWD en el entorno de root antes de restaurar.")
+        exec_env = " -e MYSQL_PWD" if password_env else ""
+        steps.append(
+            f"Restaura la base: gunzip -c {shlex.quote(str(backup / 'database.sql.gz'))} | "
+            f"docker exec -i{exec_env} {shlex.quote(str(container))} "
+            f"mariadb -u {shlex.quote(str(user))} {shlex.quote(str(database))}"
+        )
+    steps.append(
+        "Comprueba logs, healthcheck y datos con la versión anterior; no reintentes la actualización hasta validar la restauración."
+    )
+    if info and info.get("base") and info.get("service"):
+        target_services = list(services or [info["service"]])
+        start_cmd = shlex.join(list(info["base"]) + [
+            "up", "-d", "--no-deps", "--force-recreate", *target_services
+        ])
+        steps.append(f"Cuando la restauración esté verificada, arranca la versión anterior con: {start_cmd}")
+    else:
+        steps.append("Cuando la restauración esté verificada, arranca el servicio con la configuración anterior.")
+    steps.append(
+        "Tras verificar el arranque y los datos, elimina el marcador: "
+        f"sudo rm -f {shlex.quote(str(recovery_path(name)))}"
+    )
+    steps.append("Después refresca el inventario Docker del panel; el bloqueo desaparecerá al eliminar el marcador.")
+    return steps
+
+
+def _current_container_id(name):
+    try:
+        return str(docker_inspect(name).get("Id") or "")
+    except Exception:
+        return ""
+
+
+def _container_running(name):
+    try:
+        return bool((docker_inspect(name).get("State") or {}).get("Running"))
+    except Exception:
+        return False
+
+
+def _stop_service_for_recovery(name, job_id):
+    if not _container_running(name):
+        return True
+    rc, out = run([DOCKER_BIN, "stop", name], timeout=120)
+    if rc != 0:
+        append_job(job_id, f"{name}: ERROR no se pudo detener el servicio tras el fallo: {out[-800:]}")
+        return False
+    append_job(job_id, f"{name}: servicio detenido para no arrancar la versión anterior sobre datos posiblemente incompatibles")
+    return True
 
 
 
@@ -752,9 +1032,8 @@ def _image_id(ref):
     return out.strip() if rc == 0 and out.strip() else None
 
 
-def rollback_service(info, edit, previous_image_id, previous_image_ref, was_running, job_id):
+def restore_update_artifacts(info, edit, previous_image_id, previous_image_ref, job_id):
     name = info["name"]
-    service = info["service"]
     if edit:
         edit["path"].write_text(edit["original"], encoding="utf-8")
         append_job(job_id, f"{name}: Compose restaurado desde copia ({edit['backup']})")
@@ -765,6 +1044,17 @@ def rollback_service(info, edit, previous_image_id, previous_image_ref, was_runn
             if rc != 0:
                 raise RuntimeError(f"no se pudo reetiquetar la imagen anterior: {out}")
             append_job(job_id, f"{name}: etiqueta {previous_image_ref} restaurada a la imagen anterior")
+
+
+def rollback_service(info, edit, previous_image_id, previous_image_ref, was_running, job_id, start=True):
+    name = info["name"]
+    service = info["service"]
+    restore_update_artifacts(info, edit, previous_image_id, previous_image_ref, job_id)
+    if not start:
+        if not _stop_service_for_recovery(name, job_id):
+            raise RuntimeError("no se pudo detener el servicio durante el rollback")
+        append_job(job_id, f"{name}: artefactos restaurados; servicio NO arrancado")
+        return
     if was_running:
         rc, out = run(
             info["base"] + ["up", "-d", "--no-deps", "--force-recreate", service],
@@ -932,6 +1222,12 @@ def mark_immich_current(target, job_id):
         append_job(job_id, f"Aviso: no pude refrescar inmediatamente Immich en el panel: {e}")
 
 def update_service(name, job_id):
+    recovery = read_recovery(name)
+    if recovery:
+        raise RuntimeError(
+            f"{name}: {RECOVERY_LABEL}; backup verificado en {recovery.get('backup')}; "
+            f"elimina {recovery.get('marker')} solo tras restaurar y verificar los datos"
+        )
     row = version_row(name)
     if not row.get("update"):
         raise RuntimeError(f"{name}: ya no figura con actualización pendiente")
@@ -942,42 +1238,102 @@ def update_service(name, job_id):
         raise RuntimeError(f"{name}: modo de actualización no permitido")
     info = compose_info(name)
     before = docker_inspect(name)
+    previous_container_id = str(before.get("Id") or "")
     previous_state = bool((before.get("State") or {}).get("Running"))
     previous_image_id = str(before.get("Image") or "")
     previous_image_ref = str((before.get("Config") or {}).get("Image") or "").strip()
     try:
-        backup = prepare_update_backup(name, job_id, info)
+        backup = prepare_update_backup(name, job_id, info, container_info=before)
     except Exception as exc:
         append_result(job_id, name, False, error=str(exc), stage="backup")
         raise
+    strategy = (backup or {}).get("strategy")
+    data_backed = strategy in ("sqlite", "postgres", "mariadb")
     edit = None
-    mutated = False
     try:
         if mode == "rewrite_tag":
             edit = rewrite_compose_tag(info, row, job_id)
-            if edit:
-                mutated = True
-        mutated = True
         recreate(info, job_id)
         health = wait_container_health(name, previous_state, job_id)
     except Exception as e:
-        rollback_error = None
-        if mutated or edit:
+        current_id = _current_container_id(name)
+        runtime_touched = current_id != previous_container_id
+        new_image = ((docker_inspect(name).get("Config") or {}).get("Image") or "") if _container_exists(name) else None
+        if data_backed and runtime_touched and previous_state:
+            stopped = _stop_service_for_recovery(name, job_id)
+            artifact_error = None
             try:
+                restore_update_artifacts(info, edit, previous_image_id, previous_image_ref, job_id)
+            except Exception as exc:
+                artifact_error = str(exc)
+                append_job(job_id, f"{name}: ERROR al restaurar artefactos para recuperación manual: {exc}")
+            instructions = recovery_instructions(name, backup, info=info)
+            record = {
+                "container": name,
+                "status": "manual_recovery_required",
+                "label": RECOVERY_LABEL,
+                "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "error": str(e),
+                "backup": backup.get("path"),
+                "backup_strategy": strategy,
+                "backup_manifest": str(Path(backup["path"]) / "manifest.json"),
+                "restore": backup.get("restore"),
+                "coverage": backup.get("coverage"),
+                "previous_image": previous_image_ref,
+                "previous_image_id": previous_image_id,
+                "failed_image": new_image,
+                "service_stopped": stopped,
+                "instructions": instructions,
+            }
+            marker_error = None
+            try:
+                write_recovery(name, record)
+            except Exception as exc:
+                marker_error = str(exc)
+                append_job(job_id, f"{name}: ERROR al guardar el marcador de recuperación: {exc}")
+            rollback_error = artifact_error or marker_error or (
+                None if stopped else "no se pudo detener el servicio afectado"
+            )
+            append_result(
+                job_id, name, False, error=str(e), stage="update",
+                status="manual_recovery_required", label=RECOVERY_LABEL,
+                manual_recovery=True, data_recovered=False, rollback_ok=False,
+                rollback="manual_recovery_required", rollback_error=rollback_error,
+                service_stopped=stopped,
+                backup=backup.get("path"), backup_strategy=strategy,
+                backup_manifest=record["backup_manifest"],
+                restore=record["restore"], instructions=instructions,
+                recovery_marker=str(recovery_path(name)),
+                previous_image=previous_image_ref, previous_image_id=previous_image_id,
+                new_image=new_image,
+            )
+            append_job(
+                job_id,
+                f"{name}: {RECOVERY_LABEL}: servicio detenido; backup verificado en "
+                f"{backup.get('path')}; marcador {recovery_path(name)}",
+            )
+            for step in instructions:
+                append_job(job_id, f"{name}: {RECOVERY_LABEL}: {step}")
+            raise
+        rollback_error = None
+        try:
+            if runtime_touched:
                 rollback_service(
                     info, edit, previous_image_id, previous_image_ref,
                     previous_state, job_id,
                 )
-            except Exception as exc:
-                rollback_error = str(exc)
-                append_job(job_id, f"{name}: ERROR también durante rollback: {exc}")
+            else:
+                restore_update_artifacts(info, edit, previous_image_id, previous_image_ref, job_id)
+        except Exception as exc:
+            rollback_error = str(exc)
+            append_job(job_id, f"{name}: ERROR también durante rollback: {exc}")
         append_result(
             job_id, name, False, error=str(e), stage="update",
-            rollback_error=rollback_error,
-            backup=(backup or {}).get("path"), backup_strategy=(backup or {}).get("strategy"),
+            rollback_error=rollback_error, rollback_ok=rollback_error is None,
+            data_recovered=None,
+            backup=(backup or {}).get("path"), backup_strategy=strategy,
             previous_image=previous_image_ref, previous_image_id=previous_image_id,
-            new_image=((docker_inspect(name).get("Config") or {}).get("Image") or "")
-            if _container_exists(name) else None,
+            new_image=new_image,
         )
         raise
     mark_container_current(name, row, job_id)
@@ -1008,6 +1364,12 @@ def _container_exists(name):
 
 
 def update_immich_group(job_id):
+    recovery = read_recovery("immich_server")
+    if recovery:
+        raise RuntimeError(
+            f"Immich: {RECOVERY_LABEL}; backup verificado en {recovery.get('backup')}; "
+            f"elimina {recovery.get('marker')} solo tras restaurar y verificar los datos"
+        )
     group = group_row("immich")
     if not group.get("update") or not group.get("actionable"):
         raise RuntimeError("Immich no tiene una actualización de grupo permitida")
@@ -1023,25 +1385,31 @@ def update_immich_group(job_id):
     actual = env_value(env, "IMMICH_VERSION")
     if actual != current:
         raise RuntimeError(f"IMMICH_VERSION cambió desde la comprobación ({actual} != {current}); refresca el panel")
+    server_before = docker_inspect("immich_server")
     try:
-        backup = prepare_update_backup("immich_server", job_id, info)
+        backup = prepare_update_backup("immich_server", job_id, info, container_info=server_before)
     except Exception as exc:
         append_result(job_id, "Immich", False, error=str(exc), stage="backup")
         raise
+    data_backed = (backup or {}).get("strategy") in ("sqlite", "postgres", "mariadb")
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     bdir = COMPOSE_BACKUPS / stamp / "immich"
-    bdir.mkdir(parents=True, exist_ok=True)
-    backup = bdir / ".env"
-    shutil.copy2(env, backup)
+    bdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(bdir, 0o700)
+    env_backup = bdir / ".env"
+    shutil.copy2(env, env_backup)
+    os.chmod(env_backup, 0o600)
     original = env.read_text(encoding="utf-8")
 
     members = [("immich_server", "immich-server"), ("immich_machine_learning", "immich-machine-learning")]
     states = {}
     previous_images = {}
+    previous_ids = {}
     for container, _service in members:
         j = docker_inspect(container)
         states[container] = bool((j.get("State") or {}).get("Running"))
+        previous_ids[container] = str(j.get("Id") or "")
         previous_images[container] = {
             "id": str(j.get("Image") or ""),
             "ref": str((j.get("Config") or {}).get("Image") or ""),
@@ -1049,7 +1417,7 @@ def update_immich_group(job_id):
 
     try:
         replace_env_value(env, "IMMICH_VERSION", current, target)
-        append_job(job_id, f"Immich: copia {backup}; IMMICH_VERSION {current} → {target}")
+        append_job(job_id, f"Immich: copia {env_backup}; IMMICH_VERSION {current} → {target}")
         rc, out = run(info["base"] + ["config"], cwd=info["workdir"], timeout=90)
         if rc != 0:
             raise RuntimeError(f"Compose de Immich inválido tras cambiar .env: {out[-1800:]}")
@@ -1087,18 +1455,79 @@ def update_immich_group(job_id):
         )
     except Exception as exc:
         env.write_text(original, encoding="utf-8")
-        append_job(job_id, "Immich: ERROR; .env restaurado. Intentando rollback de server y machine-learning…")
         services = [service for _container, service in members]
-        rc, out = run(
-            info["base"] + ["up", "-d", "--no-deps", "--force-recreate"] + services,
-            cwd=info["workdir"], timeout=1800,
+        runtime_touched = any(
+            _current_container_id(container) != previous_ids.get(container, "")
+            for container, _service in members
         )
-        rollback_error = None if rc == 0 else out[-1500:]
-        if rollback_error:
-            append_job(job_id, f"Immich: ERROR en rollback: {rollback_error}")
-        for container, _service in members:
-            if not states.get(container, True):
-                run([DOCKER_BIN, "stop", container], timeout=120)
+        if data_backed and any(states.values()) and runtime_touched:
+            stopped = all(
+                _stop_service_for_recovery(container, job_id)
+                for container, _service in members
+            )
+            instructions = recovery_instructions(
+                "immich_server", backup, info=info,
+                services=["immich-server", "immich-machine-learning"],
+            )
+            record = {
+                "container": "immich_server",
+                "status": "manual_recovery_required",
+                "label": RECOVERY_LABEL,
+                "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "error": str(exc),
+                "backup": backup.get("path"),
+                "backup_strategy": (backup or {}).get("strategy"),
+                "backup_manifest": str(Path(backup["path"]) / "manifest.json"),
+                "restore": backup.get("restore"),
+                "coverage": backup.get("coverage"),
+                "previous_image": current,
+                "previous_image_id": previous_images.get("immich_server", {}).get("id"),
+                "failed_image": target,
+                "service_stopped": stopped,
+                "containers": [container for container, _service in members],
+                "instructions": instructions,
+            }
+            marker_error = None
+            try:
+                write_recovery("immich_server", record)
+            except Exception as marker_exc:
+                marker_error = str(marker_exc)
+                append_job(job_id, f"Immich: ERROR al guardar el marcador de recuperación: {marker_exc}")
+            append_job(
+                job_id,
+                f"Immich: {RECOVERY_LABEL}: servicios detenidos; backup verificado en "
+                f"{backup.get('path')}; marcador {recovery_path('immich_server')}",
+            )
+            for step in instructions:
+                append_job(job_id, f"Immich: {RECOVERY_LABEL}: {step}")
+            append_result(
+                job_id, "Immich", False, error=str(exc), stage="update",
+                status="manual_recovery_required", label=RECOVERY_LABEL,
+                manual_recovery=True, data_recovered=False, rollback_ok=False,
+                rollback="manual_recovery_required",
+                rollback_error=marker_error or (None if stopped else "no se pudieron detener todos los servicios"),
+                service_stopped=stopped, backup=backup.get("path"),
+                backup_strategy=(backup or {}).get("strategy"),
+                backup_manifest=record["backup_manifest"],
+                restore=record["restore"], instructions=instructions,
+                recovery_marker=str(recovery_path("immich_server")),
+                previous_image=current, new_image=target,
+                containers=[container for container, _service in members],
+            )
+            raise
+        append_job(job_id, "Immich: ERROR; .env restaurado. Intentando rollback de server y machine-learning…")
+        rollback_error = None
+        if runtime_touched:
+            rc, out = run(
+                info["base"] + ["up", "-d", "--no-deps", "--force-recreate"] + services,
+                cwd=info["workdir"], timeout=1800,
+            )
+            rollback_error = None if rc == 0 else out[-1500:]
+            if rollback_error:
+                append_job(job_id, f"Immich: ERROR en rollback: {rollback_error}")
+            for container, _service in members:
+                if not states.get(container, True):
+                    run([DOCKER_BIN, "stop", container], timeout=120)
         append_result(
             job_id, "Immich", False, error=str(exc),
             rollback_error=rollback_error,
@@ -1176,7 +1605,13 @@ def worker(job_id, action, container=None):
             refresh_versions(job_id)
             with jobs_lock:
                 jobs[job_id]["failures"] = failures
-                jobs[job_id]["state"] = "partial" if failures else "done"
+                manual = any(
+                    item.get("status") == "manual_recovery_required"
+                    for item in jobs[job_id].get("results", [])
+                )
+                jobs[job_id]["state"] = (
+                    "manual_recovery" if manual else ("partial" if failures else "done")
+                )
                 jobs[job_id]["finished_at"] = time.time()
                 jobs[job_id]["current"] = None
         except Exception as e:
@@ -1220,6 +1655,12 @@ class Handler(socketserver.StreamRequestHandler):
                 name = str(req.get("container") or "").strip()
                 if not name or len(name) > 128:
                     raise RuntimeError("Nombre de contenedor inválido")
+                recovery = read_recovery(name)
+                if recovery:
+                    raise RuntimeError(
+                        f"{name}: {RECOVERY_LABEL}; backup verificado en {recovery.get('backup')}; "
+                        f"elimina {recovery.get('marker')} solo tras restaurar y verificar los datos"
+                    )
                 compose_info(name)
                 row = version_row(name)
                 if not row.get("update") or not row.get("actionable"):
@@ -1232,6 +1673,12 @@ class Handler(socketserver.StreamRequestHandler):
                 group_id = str(req.get("group") or "").strip()
                 if group_id != "immich":
                     raise RuntimeError("Grupo no permitido")
+                recovery = read_recovery("immich_server")
+                if recovery:
+                    raise RuntimeError(
+                        f"Immich: {RECOVERY_LABEL}; backup verificado en {recovery.get('backup')}; "
+                        f"elimina {recovery.get('marker')} solo tras restaurar y verificar los datos"
+                    )
                 row = group_row(group_id)
                 if not row.get("update") or not row.get("actionable"):
                     raise RuntimeError(

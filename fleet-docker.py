@@ -97,6 +97,7 @@ def read_updates():
             'action_mode', 'backup_configured', 'backup_strategy',
             'major_update', 'project', 'service', 'depends_on',
             'installed_digest', 'remote_digest', 'installed_tag', 'candidate_tag',
+            'recovery_backup', 'recovery_instructions', 'recovery_marker',
         )})
     groups = []
     for g in raw.get('groups', []):
@@ -105,6 +106,7 @@ def read_updates():
                 'id', 'name', 'installed', 'latest', 'update', 'actionable',
                 'reason', 'check', 'bulk_allowed', 'backup_configured', 'backup_strategy',
                 'major_update',
+                'recovery_backup', 'recovery_instructions', 'recovery_marker',
             )})
     return {'ok': True, 'containers': containers[:400], 'groups': groups,
             'updated_at': raw.get('timestamp')}
