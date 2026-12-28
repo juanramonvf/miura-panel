@@ -15,7 +15,7 @@ Miura Panel is a lightweight monitoring and optional remote administration dashb
 - **Optional Docker management** with mandatory verified backups and manual recovery after failed data migrations.
 - **Optional SSH fleet management** with a forced-command receiver and minimal permissions.
 - **No database or message broker**: a systemd timer runs the collector every 60 s, using plain JSON/conf files and locks.
-- **Official help linked from the UI**: guide at <https://miura.srtgateway.ovh/help/> and news at <https://miura.srtgateway.ovh/news/>. There is also a public landing page at <https://juanramonvf.github.io/miura-panel/>.
+- **Official help linked from the UI**: guide at <https://miura.srtgateway.ovh/help/> and news at <https://miura.srtgateway.ovh/news/>. The public URL <https://juanramonvf.github.io/miura-panel/> is the update feed page (`Miura Panel update feeds`), linking the stable manifest `updates/stable.json`.
 
 ## Security by design and what it does NOT do
 
@@ -168,15 +168,26 @@ Technical cause: `admin-web.py` calls `sudo_exact()` (`/usr/bin/sudo -n systemct
 
 Verified command-line alternatives:
 
-| Goal | Command |
-|---|---|
-| List targets | `sudo miura-panel-fleet list` |
-| Add/remove target | `sudo miura-panel-fleet add <name> <host> [--port 22]` / `sudo miura-panel-fleet remove <name>` |
-| Check fleet (synchronous) | `sudo miura-panel-fleet check` |
-| Update fleet (synchronous) | `sudo miura-panel-fleet update` |
-| Set/clear primary role | `sudo miura-panel-fleet primary` / `sudo miura-panel-fleet secondary` (manage `fleet-role.json`; no web API is enabled) |
-| Check panel update | `miura-panel-update --check` (use `sudo` to persist state) |
-| Apply panel update | `sudo miura-panel-update` |
+| Goal | Who runs it | Command |
+|---|---|---|
+| Initialise CLI key and target list | Normal user, **no `sudo`** | `miura-panel-fleet init` |
+| List targets | Normal user, **no `sudo`** | `miura-panel-fleet list` |
+| Add/remove target | Normal user, **no `sudo`** | `miura-panel-fleet add "<name>" <host> [--port 22]` / `miura-panel-fleet remove <name>` |
+| Check fleet (synchronous) | Normal user, **no `sudo`** | `miura-panel-fleet check` |
+| Update fleet (synchronous) | Normal user, **no `sudo`**; interactive `[s/N]` confirmation; the final local update step invokes the updater via `sudo` and needs local `sudo` permission | `miura-panel-fleet update` |
+| Authorize/revoke key or primary role | On each target / locally **with `sudo`** | `sudo miura-panel-fleet allow '<ed25519 public key>'` / `sudo miura-panel-fleet revoke '<key>'`; `sudo miura-panel-fleet primary` / `sudo miura-panel-fleet secondary` (manage `fleet-role.json`; no web API is enabled) |
+| Optional Docker activation | With `sudo` | `sudo miura-panel-fleet docker-local-enable` / `docker-local-disable`, `sudo miura-panel-fleet docker-enable` / `docker-disable` |
+| Check panel update | `miura-panel-update --check` (use `sudo` to persist state) | `miura-panel-update --check` / `sudo miura-panel-update --check` |
+| Apply panel update | With `sudo` | `sudo miura-panel-update` |
+
+**CLI fleet setup (separate from the web UI)**
+
+1. On the managing host, as your normal user without `sudo` (requires `openssh-client`): `miura-panel-fleet init`. It creates the `~/.ssh/sep_fleet_ed25519` key and the target list in `~/.config/spanish-empire-panel/fleet.json` (permissions `0700`/`0600`) and prints the `sudo miura-panel-fleet allow '<public key>'` command.
+2. On each target server, once and with `sudo`: `sudo miura-panel-fleet allow '<ed25519 public key>'` (creates the `sep-fleet` user, its `authorized_keys` with `restrict,command=".../spanish-empire-panel-fleet-receiver"` and the `visudo -cf`-validated `sudoers` entry).
+3. On the managing host, as your normal user: verify the target's SSH host-key fingerprint and add it to your `~/.ssh/known_hosts` (the CLI uses `StrictHostKeyChecking=yes` and never accepts keys automatically). Optionally, if this panel is primary, run with `sudo`: `sudo miura-panel-fleet primary` (writes the global `fleet-role.json`; it does not enable any web API). Remove it with `sudo miura-panel-fleet secondary`.
+4. On the managing host, as your normal user: `miura-panel-fleet add "<name>" <host> [--port 22]` (validates the SSH connection before saving; max 100 targets), `miura-panel-fleet list`, `miura-panel-fleet check` and `miura-panel-fleet update` (interactive).
+
+Note: the CLI target list and SSH key live in the home directory of the user who runs it and are **separate** from the targets and key managed by the web UI (`sep-admin` state). A host added only through the web UI will not appear in `miura-panel-fleet list` until the CLI setup is configured.
 
 ## Development and tests
 
