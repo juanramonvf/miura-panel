@@ -21,6 +21,10 @@ Miura Panel es un panel ligero para servidores Debian/Ubuntu con systemd: VPS, h
 
 > Si Miura Panel te resulta útil, dejar una [estrella en GitHub](https://github.com/juanramonvf/miura-panel) ayuda a que más gente lo encuentre. Para colaborar, tienes las tareas etiquetadas como [good first issue](https://github.com/juanramonvf/miura-panel/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) y la lista completa de [issues](https://github.com/juanramonvf/miura-panel/issues).
 
+![Interfaz de Miura Panel en modo demo local con métricas del sistema](docs/assets/miura-panel-demo.png)
+
+*Captura real de la demo local en modo demostración: los datos mostrados son 100 % sintéticos (sin datos reales del equipo).*
+
 ## Seguridad por diseño y lo que NO hace
 
 - **Separación de privilegios**: `www-data` sirve HTTP de solo lectura; `sep-admin` (sin shell, `/usr/sbin/nologin`) ejecuta la administración HTTPS; `sep-fleet` (sin shell) atiende SSH con comando forzado; `root` queda acotado al colector (`server-dashboard-collector.timer`, `OnUnitActiveSec=60s`, oneshot con `ProtectSystem=strict`), broker Docker, updater y helpers de socket.

@@ -19,6 +19,10 @@ Miura Panel is a lightweight monitoring and optional remote administration dashb
 
 > If Miura Panel is useful to you, a [star on GitHub](https://github.com/juanramonvf/miura-panel) helps more people discover it. To contribute, check the issues labelled [good first issue](https://github.com/juanramonvf/miura-panel/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) or browse the full [issue list](https://github.com/juanramonvf/miura-panel/issues).
 
+![Miura Panel local demo interface showing synthetic system metrics](docs/assets/miura-panel-demo.png)
+
+*Real screenshot of the local demo in demonstration mode: the data shown is 100% synthetic (no real host data).*
+
 ## Security by design and what it does NOT do
 
 - **Privilege separation**: `www-data` serves read-only HTTP; `sep-admin` (no shell, `/usr/sbin/nologin`) runs HTTPS administration; `sep-fleet` (no shell) serves forced-command SSH; `root` is limited to the collector (`server-dashboard-collector.timer`, `OnUnitActiveSec=60s`, oneshot with `ProtectSystem=strict`), the Docker broker, the updater and socket helpers.
