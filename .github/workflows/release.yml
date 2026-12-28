@@ -111,7 +111,7 @@ jobs:
         run: python3 release-source/scripts/release/preflight_github_release.py
 
       - name: Download tested package
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (Node24)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v7.0.0 (Node24)
         with:
           name: miura-release-package-x86_64
           path: release-assets
