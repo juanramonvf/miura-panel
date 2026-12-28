@@ -178,8 +178,8 @@ Alternativas verificadas por consola:
 | Comprobar flota (síncrono) | Usuario normal, **sin `sudo`** | `miura-panel-fleet check` |
 | Actualizar flota (síncrono) | Usuario normal, **sin `sudo`**; confirmación interactiva `[s/N]`; el paso final de actualización de este equipo invoca el updater con `sudo` y requiere permiso `sudo` local | `miura-panel-fleet update` |
 | Autorizar/revocar clave o rol principal | En cada destino / local **con `sudo`** | `sudo miura-panel-fleet allow '<clave pública ed25519>'` / `sudo miura-panel-fleet revoke '<clave>'`; `sudo miura-panel-fleet primary` / `sudo miura-panel-fleet secondary` (gestionan `fleet-role.json`; no habilitan API web) |
-| Activación Docker opcional | Con `sudo` | `sudo miura-panel-fleet docker-local-enable` / `docker-local-disable`, `sudo miura-panel-fleet docker-enable` / `docker-disable` |
-| Comprobar actualización del panel | `miura-panel-update --check` (con `sudo` para guardar estado) | `miura-panel-update --check` / `sudo miura-panel-update --check` |
+| Activación Docker opcional | Con `sudo` | `sudo miura-panel-fleet docker-local-enable` / `sudo miura-panel-fleet docker-local-disable`, `sudo miura-panel-fleet docker-enable` / `sudo miura-panel-fleet docker-disable` |
+| Comprobar actualización del panel | Cualquier usuario en consola; con `sudo` guarda además el estado | `miura-panel-update --check` / `sudo miura-panel-update --check` |
 | Aplicar actualización del panel | Con `sudo` | `sudo miura-panel-update` |
 
 **Puesta en marcha de la CLI de flota (independiente de la web)**

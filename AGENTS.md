@@ -8,14 +8,14 @@ Guía operativa para agentes y colaboradores que trabajen en este repositorio. L
 - Ofrece una interfaz web HTTP de **solo lectura** con métricas del sistema (CPU/RAM/discos/SMART, Docker, servicios fallidos, APT, red/VPN, historial) y administración **opcional por HTTPS autenticado** (sesiones, CSRF, same-origin, allowlist, rate limit, recuperación SMTP, gestión de flota SSH, actualización local y gestión Docker opcional).
 - El **instalador Bash es autocontenido** y admite los modos `--normal`, `--demo`, `--upgrade` y `--rollback [dir]`. El actualizador descarga por HTTPS un manifiesto JSON, verifica SHA-256 y `bash -n` del instalador. Las releases son inmutables en GitHub Releases y los manifiestos se publican en GitHub Pages (`https://juanramonvf.github.io/miura-panel/updates/stable.json`).
 - Licencia **GPL v3** (`LICENSE`). La marca Miura está sujeta a `TRADEMARKS.md` (no cubierta por la GPL; las versiones modificadas deben identificarse como no oficiales).
-- **Repositorio canónico en este entorno**: `/srv/opencode-projects/miura-panel`. Antes de tareas delegadas por SpaceBot/OpenCode, respeta las instrucciones globales, este `AGENTS.md` y `CONTEXTO.md`; reutiliza la sesión persistente del proyecto cuando aplique, no envíes mensajes a Telegram ni canales externos y no modifiques la configuración global de modelos o herramientas.
+- **Raíz del proyecto**: trabaja siempre sobre la raíz de este clon del repositorio (ruta canónica del proyecto en cada entorno). Respeta las instrucciones globales que apliquen, este `AGENTS.md`, `CONTEXTO.md` y `CONTRIBUTING.md`. Cuando una orquestación asigne una sesión persistente al proyecto, reutilízala; en tareas automatizadas no envíes mensajes a canales externos de mensajería ni modifiques la configuración global de modelos o herramientas.
 
 ## 2. Stack y arquitectura
 
 ### Stack
 
-- **Python 3** (la CI usa Python 3.12 en `ubuntu-24.04` y `ubuntu-24.04-arm`). Única dependencia Python externa en runtime: `psutil` (`sqlite3` es stdlib y solo se usa para backups consistentes de SQLite de contenedores).
-- **No existe** `pyproject.toml`, `requirements*.txt`, `package.json`, `Makefile` ni bundler.
+- **Python 3** (la CI usa Python 3.12 en `ubuntu-24.04` y `ubuntu-24.04-arm`). Única dependencia Python externa en runtime: `psutil` (declarada en `requirements.txt`; `sqlite3` es stdlib y solo se usa para backups consistentes de SQLite de contenedores).
+- **No existe** `pyproject.toml`, `package.json`, `Makefile` ni bundler. `requirements.txt` solo contiene `psutil` y se instala con `python3 -m pip install -r requirements.txt` (recomendado en `.venv/`).
 - **Bash** con `set -Eeuo pipefail` para instalador y build: `install-spanish-empire-panel.sh` (~2246 líneas) y `build-installer.sh`, que empaqueta una allowlist fija de 21 archivos en un tarball reproducible + base64 y genera sidecar `.sha256`.
 - **Frontend estático sin build**: `index.html` (JS/CSS inline; contiene la versión visible e `installedAtLoad`), `admin.html`, `admin-login.html`, `admin-reset.html` y `sep-logo.png` en la raíz del repo, que el instalador copia a `/var/www/server-dashboard/assets/sep-logo.png`.
 
@@ -76,13 +76,18 @@ Guía operativa para agentes y colaboradores que trabajen en este repositorio. L
 | `tests/` | 27 `test_*.py` (~236 métodos `test_` en conteo estático) y `tests/integration/systemd_tls_ssh.py`. |
 | `scripts/ci/run_unittest.py` | Runner de tests con reporte sanitizado/redacción de secretos. |
 | `scripts/release/` | `package_release.py`, `preflight_github_release.py`, `release_draft.py`, `validate_release_workflow_run.py`, `verify_published_release.py`, `build_pages_manifest.py`. |
-| `.github/workflows/` | `validate.yml`, `ci.yml`, `release.yml`, `pages-after-release.yml`. |
-| `dist/` | Instaladores y manifiestos históricos versionados hasta `v1.0.51` + ejemplos; **no incluye `v1.0.52`**. |
+| `.github/` | Workflows (`validate.yml`, `ci.yml`, `release.yml`, `pages-after-release.yml`), `dependabot.yml`, `ISSUE_TEMPLATE/` (`bug_report.yml`, `feature_request.yml`, `config.yml`) y `pull_request_template.md`. |
+| `dist/` | Instaladores y manifiestos históricos versionados hasta `v1.0.51` + ejemplos; incluye también `install-spanish-empire-panel-v1.0.52.sh` (+`.sha256`) y `miura-panel-update-manifest.v1.0.52.example.json` (+`.sha256`), verificados byte a byte con el release oficial `v1.0.52`. Ejemplos de manifiesto: genérico `miura-panel-update-manifest.example.json` (`v1.0.35`) y `.v1.0.36`–`.v1.0.50` (no hay ejemplo `.v1.0.51`). |
 | `artifacts/` | Evidencias históricas `v1.0.47` y `v1.0.48` (`artifacts/e2e-v1.0.47/INFORME.md`, etc.). |
 | `RELEASE_NOTES_v1.0.35.md` … `RELEASE_NOTES_v1.0.52.md` | Notas de versión. |
-| `CHANGELOG.md` | Solo cubre `v1.0.48`–`v1.0.52`. |
-| `README.md` | Instalación, administración diferida, actualización, pruebas, desinstalación, seguridad y Docker. |
-| `docs/` | `release-migration.md`, `upgrade-v1.0.34-to-v1.0.44.md`, `development/`, `superpowers/`. |
+| `CHANGELOG.md` | Cubre `v1.0.48`–`v1.0.52`, con nota que enlaza las notas de versión anteriores (`v1.0.35`–`v1.0.47`). |
+| `README.md`, `README.en.md` | Guía completa en español e inglés: instalación, demo local, administración diferida, actualización, pruebas, desinstalación, seguridad y Docker. |
+| `CONTRIBUTING.md` | Flujo de contribución, entorno, dos modos de tests, límites del entorno y reglas de seguridad/compatibilidad. |
+| `SECURITY.md` | Modelo de seguridad y reporte privado de vulnerabilidades (ES/EN). |
+| `CODE_OF_CONDUCT.md` | Normas de convivencia del proyecto. |
+| `ROADMAP.md` | Prioridades propuestas sin fechas ni compromisos (incluye la corrección pendiente de acciones web de flota). |
+| `requirements.txt` | Única dependencia Python externa: `psutil`. |
+| `docs/` | `release-migration.md`, `upgrade-v1.0.34-to-v1.0.44.md`, `development/`, `superpowers/`, `lanzamiento-2026-12-28.md`. |
 
 ## 4. Comandos de desarrollo, validación, pruebas y release
 
@@ -114,26 +119,39 @@ python3 scripts/release/package_release.py \
 
 ### Suite de tests
 
-Requiere pasar las rutas del paquete generado porque varios tests buscan por defecto `dist/install-spanish-empire-panel-v1.0.52.sh`, que **no está versionado en `dist/`**:
+Entorno: `python3 -m venv .venv && . .venv/bin/activate && python3 -m pip install -r requirements.txt` (`psutil`); hace falta historia git completa (sin `--depth 1`, porque `tests/test_release_artifacts.py` consulta `git show b262303b7c891a667eb6ade550d623ab94558ea1:update.py`); `bash`, `sha256sum` y `systemd-analyze` para empaquetado. `node` es opcional en local: `tests/test_frontend_refresh.py` usa `require_node()` y omite limpiamente **solo** las 10 pruebas JavaScript cuando falta `node`; los 3 tests estáticos de HTML se ejecutan siempre.
+
+Hay dos modos de ejecución:
+
+1. **Modo paquete propio (recomendado si modificas código o fuentes del payload)**: empaqueta con `package_release.py` en un directorio temporal vacío fuera del checkout y exporta las rutas del paquete generado; así `test_payload_archive...` compara contra tu código actual y no contra el instalador fijado de `dist/`:
 
 ```sh
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/release/package_release.py \
+  "$(python3 -c 'import json;print(json.load(open("version.json"))["version"])')" \
+  /tmp/miura-release-package
 export MIURA_INSTALLER_PATH=/tmp/miura-release-package/install-spanish-empire-panel-v1.0.52.sh
 export MIURA_MANIFEST_PATH=/tmp/miura-release-package/miura-panel-update-manifest.json
-python3 scripts/ci/run_unittest.py --run --start-directory tests --report-file /tmp/miura-test-failures.txt
-
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/run_unittest.py --run --start-directory tests --report-file /tmp/miura-test-failures.txt
 # Alternativa estándar con las mismas variables exportadas:
-python3 -m unittest discover -s tests -v
-
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 # Tests focalizados:
-python3 -m unittest tests.test_frontend_refresh tests.test_update_fixture -v
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_frontend_refresh tests.test_update_fixture -v
 ```
 
-- `tests/test_frontend_refresh.py` usa `node -e` (`node:vm`): requiere `node` instalado (no declarado en manifiesto de dependencias). Comprueba que `installedAtLoad` de `index.html` coincide con `version.json`.
+2. **Modo artefactos fijados en `dist/` (sin variables `MIURA_*`)**: los tests localizan `dist/install-spanish-empire-panel-v1.0.52.sh` y `dist/miura-panel-update-manifest.v1.0.52.example.json`. Es útil para validar los artefactos publicados, pero **no** para probar fuentes modificadas sin exportar `MIURA_*` (fallaría aunque el cambio sea correcto):
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v \
+  tests.test_release_artifacts.ReleaseArtifactTests.test_sha256_and_legacy_manifest_contract \
+  tests.test_release_artifacts.ReleaseArtifactTests.test_payload_archive_is_complete_safe_and_matches_sources
+```
+
+- En sistemas de archivos montados con `nosuid` (común en LXC/contenedores) el instalador aborta en `chmod 2770` (`install-spanish-empire-panel.sh:1327`, `EPERM`) y los tests del instalador fallan por entorno. **Nunca** lo «soluciones» con `sudo`, modificando permisos del host ni falsificando `chmod`: usa una VM/runner con filesystem sin `nosuid` o el subconjunto de tests no-instalador documentado en `docs/lanzamiento-2026-12-28.md`.
 - Varios tests se omiten (`skipUnless`/`skipTest`) sin root, cuentas/grupos, systemd o instaladores históricos.
 
 ### Pruebas privilegiadas e integración
 
-**Solo en CI o entorno aislado desechable; nunca en producción ni en el host de desarrollo sin autorización explícita:**
+**Solo en CI o entorno aislado desechable (VM); nunca en producción ni en el host de desarrollo sin autorización explícita:**
 
 - CI ejecuta con `sudo` casos de `tests.test_web_service_permissions`, `tests.test_admin_https_bootstrap` (permisos identidad admin y `admin-status`), `tests.test_legacy_symlink_upgrade...test_foreign_owned_referent_is_rejected` y `tests.test_v1051_unit_state_metadata...test_rollback_restores_non_root_owner_and_group`, creando temporalmente cuentas/grupos (`sep-admin`, `miura-ssh-test`) con limpieza `trap` (ver `.github/workflows/validate.yml`).
 - Integración systemd/TLS/SSH real: `tests/integration/systemd_tls_ssh.py` (requiere root, systemd activo, `openssl`, `curl`, `ssh`, `ssh-keygen`, `sshd`; crea usuario de prueba, unidades transitorias y claves efímeras en loopback; consulta la cabecera para variables exactas `SUDO_USER`, `MIURA_SSH_TEST_USER`, `MIURA_INSTALLER_PATH`).
@@ -141,40 +159,43 @@ python3 -m unittest tests.test_frontend_refresh tests.test_update_fixture -v
 
 ### CI
 
-`.github/workflows/validate.yml`: matriz nativa x86_64 (`ubuntu-24.04`) y ARM64 (`ubuntu-24.04-arm`), Python 3.12, `psutil`, `openssh-server`, `openssl`, `curl`, `python3-psutil`, `policy-rc.d` para bloquear arranque de servicios, compilación/sintaxis, `package_release.py`, suite completa con `MIURA_INSTALLER_PATH`/`MIURA_MANIFEST_PATH`, regresiones privilegiadas, integración systemd/TLS/SSH y CodeQL `security-extended` (Python). Artefactos de CI `miura-release-package-<arch>` con retención de 2 días.
+- `.github/workflows/validate.yml`: matriz nativa x86_64 (`ubuntu-24.04`) y ARM64 (`ubuntu-24.04-arm`), Python 3.12, instalación con `python -m pip install --disable-pip-version-check -r requirements.txt` (`psutil`), `openssh-server`, `openssl`, `curl`, `python3-psutil`, `policy-rc.d` para bloquear arranque de servicios, compilación/sintaxis, `package_release.py`, suite completa con `MIURA_INSTALLER_PATH`/`MIURA_MANIFEST_PATH`, regresiones privilegiadas, integración systemd/TLS/SSH y CodeQL `security-extended` (Python). Artefactos de CI `miura-release-package-<arch>` con retención de 2 días.
+- `.github/workflows/ci.yml` (`Miura CI`): se dispara en `push` y `pull_request` a `main` y en `workflow_dispatch`; delega en `validate.yml`.
+- `.github/workflows/release.yml` (`Miura immutable release`): **no** se dispara en `pull_request` (evita duplicar la matriz/CodeQL en cada PR); solo en `push` de tags `v*` y en `workflow_dispatch` de recuperación (`publish_release` / `publish_pages_only`).
+- `.github/dependabot.yml`: PRs mensuales de `github-actions` (límite 5, sin auto-merge). Mantén el pinning de actions por SHA: nunca pongas tags sin SHA para actions nuevas.
+- `.github/workflows/pages-after-release.yml` (`workflow_run` success de push de tag): publica manifiestos `stable.json` no descendentes y versionados inmutables en Pages, protegido por el entorno `github-pages`.
 
 ### Flujo de release (NO ejecutar sin autorización expresa)
 
 - Fuente de verdad de versión: `version.json` y `index.html` (etiqueta `vX.Y.Z` e `installedAtLoad='X.Y.Z'`, comprobado por `tests/test_frontend_refresh.py`); `CHANGELOG.md` y `RELEASE_NOTES_vX.Y.Z.md`.
 - Tag anotado `vX.Y.Z` SemVer estricto (`^vX.Y.Z$`) sobre commit en `main` (ancestro de `origin/main`). La CI en tag exige `created == true` y coincidencia exacta con `version.json`.
-- Workflows:
-  - `ci.yml` (push/PR/dispatch; no publica).
-  - `release.yml` (`Miura immutable release`): en tag ejecuta validate y preflight con `IMMUTABILITY_CHECK_TOKEN` verificando Release immutability y que no exista release/borrador previo; crea borrador con assets desde el artefacto x86_64 verificado, publica y exige `immutable == true`. También soporta `workflow_dispatch` de recuperación `publish_release` / `publish_pages_only` con `recovery_guard` restringido a repo oficial, `main`, tag SemVer ancestro, misma versión y diff vacío de entradas empaquetables entre tag y `main`.
-  - `pages-after-release.yml` (`workflow_run` success de push de tag): publica manifiestos `stable.json` no descendentes y versionados inmutables en Pages, protegido por el entorno `github-pages`.
+- `release.yml`: en tag ejecuta validate y preflight con `IMMUTABILITY_CHECK_TOKEN` verificando Release immutability y que no exista release/borrador previo; crea borrador con assets desde el artefacto x86_64 verificado, publica y exige `immutable == true`. También soporta `workflow_dispatch` de recuperación con `recovery_guard` restringido a repo oficial, `main`, tag SemVer ancestro, misma versión y diff vacío de entradas empaquetables entre tag y `main`.
 - Los scripts de `scripts/release/` solo se invocan en el flujo autorizado/CI (`preflight_github_release.py`, `release_draft.py`, `validate_release_workflow_run.py`, `verify_published_release.py`, `build_pages_manifest.py`).
 
 ## 5. Convenciones de código y documentación
 
 - Módulos Python planos en la raíz; varios nombres llevan guiones (`admin-web.py`, `fleet-docker.py`, etc.) y los tests los cargan con `importlib.util.spec_from_file_location`: mantén nombres y entrypoints por compatibilidad.
 - El código nuevo reciente usa `from __future__ import annotations`, type hints y docstrings; el código histórico es más compacto: sigue el estilo del archivo que toques, sin reformateos masivos ni refactorizaciones ajenas.
-- Identificadores en inglés; mensajes de usuario/UI y documentación de usuario en español. Los comentarios/docstrings pueden estar en inglés en código existente; la documentación del proyecto va en español.
+- Identificadores en inglés; mensajes de usuario/UI y documentación de usuario en español. Los comentarios/docstrings pueden estar en inglés en código existente; la documentación del proyecto va en español (con `README.en.md` como guía completa en inglés).
 - Bash: `set -Eeuo pipefail`, validaciones fail-closed, comprobación de rutas permitidas, propietarios, modos y enlaces simbólicos/hardlinks (`O_NOFOLLOW`), escrituras atómicas (`temp` + `os.replace`), permisos explícitos y sin `eval` de entrada externa.
 - Seguridad como requisito transversal: mínimo privilegio, allowlists en vez de listas negras, fail-closed ante configuración inválida, sin shell/argumentos/comandos arbitrarios desde HTTP/SSH/socket, verificación `SO_PEERCRED` en sockets privilegiados, HTTPS estricto sin credenciales en URL ni redirects fuera de origen aprobado, tamaños máximos en manifiestos/peticiones y redacción de secretos en logs y reportes.
 - Compatibilidad heredada obligatoria: conservar alias `miura-panel-update`/`spanish-empire-panel-update`, nombres de unidades `server-dashboard-*`, rutas `/var/www/server-dashboard`, `/etc/server-dashboard.conf`, `/etc/spanish-empire-panel/`, `/var/lib/spanish-empire-panel-admin` y límites del actualizador antiguo (manifiesto ≤ 64 KiB; instalador ≤ 2 MiB por compatibilidad con v1.0.34; URL HTTPS y SHA-256 válidos).
 - Toda corrección de bug/regresión debe acompañarse de un test de regresión en `tests/` y, si afecta a comportamiento, operación o seguridad, documentación en `docs/development/` (causa raíz, cambios, seguridad/compatibilidad, validación ejecutada con evidencia real y limitaciones conocidas). Nunca afirmes pruebas no ejecutadas ni inventes evidencia.
-- Git (patrón observado, no regla formal escrita previa): trabajo en ramas de desarrollo/candidata o de feature (`development/vX.Y.Z-candidate`, `openclaw/...`) e integración a `main` mediante Pull Request con merge commit. Commits recientes en inglés imperativo/descriptivo (también hay históricos `feat:`/`fix:`/`docs:`). No cambies de rama, no hagas merge ni push salvo que la tarea lo pida expresamente. No hay `CONTRIBUTING.md` ni plantilla de PR.
+- Git: trabajo en ramas de feature/fix (`feat/...`, `fix/...`, `docs/...`, o ramas `development/vX.Y.Z-candidate` al preparar candidatas) e integración a `main` mediante Pull Request con merge commit (ver `CONTRIBUTING.md`). Commits recientes en inglés imperativo/descriptivo (también hay históricos `feat:`/`fix:`/`docs:`). No cambies de rama, no hagas merge ni push salvo que la tarea lo pida expresamente.
 
 ## 6. Límites y prohibiciones
 
 - **NO producción ni despliegues sin autorización explícita**: prohibido instalar/actualizar/desinstalar en hosts reales, reiniciar o tocar unidades systemd del host, crear/borrar usuarios o grupos reales, modificar sudoers, firewall (`nftables`/`ufw`/`iptables`), router, VPN, DNS, nginx, Docker de producción o servicios comerciales sin autorización expresa de la tarea. Miura por diseño **no toca firewall, DNS ni router**.
-- **NO publicar ni hacer `git push`** (ni de ramas ni de tags), crear releases, subir assets, reemplazar tags ni re-subir artefactos de una versión ya publicada (releases inmutables en GitHub), ni tocar GitHub Pages manualmente fuera del flujo oficial. Tampoco cambiar de rama ni hacer merge sin petición expresa.
-- **NO ejecutar en el host local** instaladores sin `MIURA_ROOT_PREFIX` en ruta temporal, ni pruebas privilegiadas/integración fuera de entornos aislados autorizados. Las salidas generadas por pruebas van a `/tmp` (preferiblemente `/tmp/opencode/...`), nunca ensuciando `dist/` o `artifacts/` salvo que la tarea pida actualizar evidencias/artefactos versionados.
+- **NO publicar ni hacer `git push`** (ni de ramas ni de tags), crear releases, subir assets, reemplazar tags ni re-subir artefactos de una versión ya publicada (releases inmutables en GitHub), ni tocar GitHub Pages manualmente fuera del flujo oficial. Tampoco cambiar de rama ni hacer merge sin petición expresa. Un tag/release publicado **nunca** se reemplaza.
+- **NO modificar** `install-spanish-empire-panel.sh`, `build-installer.sh` ni las 21 fuentes empaquetables salvo tarea de código o versionado autorizada: preserva la integridad respecto a la release `v1.0.52` y su SHA oficial (`dist/install-spanish-empire-panel-v1.0.52.sh` es byte a byte el artefacto oficial). Si en una tarea futura autorizada se añade un archivo al payload, actualiza de forma coherente las tres listas: `FILES` en `build-installer.sh`, `ALLOWED` en `scripts/release/package_release.py` y `EXPECTED_PAYLOAD` en `tests/test_release_artifacts.py`, además de sus tests.
+- **NO «reparar» acciones de flota web concediendo sudoers a `sep-admin` ni quitando `NoNewPrivileges`** (ni `RestrictSUIDSGID`): el fallo actual de esas 4 acciones es cerrado y no escala privilegios; la corrección debe seguir el patrón de mínimo privilegio (socket/helper root acotado con `SO_PEERCRED` y opcode fijo, o lectura local sin privilegios).
+- **NO ejecutar en el host local** instaladores sin `MIURA_ROOT_PREFIX` en ruta temporal, ni pruebas privilegiadas/integración fuera de entornos aislados autorizados. Las salidas generadas por pruebas van a `/tmp` (subdirectorio temporal propio fuera del checkout, p. ej. `/tmp/miura-...`), nunca ensuciando `dist/` o `artifacts/` salvo que la tarea pida actualizar evidencias/artefactos versionados.
 - **NO leer, imprimir ni escribir secretos**, tokens, contraseñas, claves privadas, cookies o enlaces con credenciales en archivos, salidas, commits o logs (`.gitignore` ya excluye `.env*`, `*.pem`, `*.key`, `*.sqlite*`, etc.). No leer `/etc/spanish-empire-panel/admin.json`, claves SSH ni credenciales de otros servicios.
-- **Alcance limitado al repositorio indicado**: no tocar otros proyectos (`/srv/mundopeke/...`, otros `/srv/opencode-projects/*`, Nextcloud, OpenClaw, Codex, Docker/nginx del host) ni worktrees ajenos (hay worktrees bajo `/home/juanra/.openclaw/worktrees/...` marcados `prunable`: no limpiarlos ni tocarlos).
+- **Alcance limitado al repositorio indicado**: no tocar otros proyectos del mismo servidor, servicios del sistema (proxy web, contenedores, DNS, almacenamiento en red, orquestadores de agentes ni servicios comerciales) ni worktrees ubicados fuera de este clon (incluidos worktrees antiguos marcados `prunable`: no limpiarlos ni tocarlos sin autorización explícita del propietario).
 - Tampoco usar `sudo` para pruebas salvo entorno aislado autorizado; no instalar paquetes en el host sin permiso.
 
 ## 7. Cómo registrar cambios
 
-- **Cambios normales de código**: tests de regresión + entrada en `CHANGELOG.md` (sección de la versión correspondiente; si aún no existe sección para la próxima versión y la tarea implica preparar release, crearla con el formato `## vX.Y.Z`) + documentación en `docs/development/` cuando proceda. No edites `version.json` ni subas versión salvo que la tarea sea de versionado/release autorizada.
-- **Cuando la tarea autorice preparar release `X.Y.Z`**: actualizar de forma consistente `version.json`, `index.html` (`vX.Y.Z` visible e `installedAtLoad`), `CHANGELOG.md`, crear `RELEASE_NOTES_vX.Y.Z.md` (con `vX.Y.Z` en las primeras 5 líneas y resumen de cambios/seguridad/compatibilidad) y la documentación afectada (`README.md` si cambian instalación, URLs o comportamiento; `docs/development/` para diseño). Verificar que no se incumple el límite de 2 MiB del instalador ni la allowlist de 21 archivos de `build-installer.sh` (si se añade un archivo nuevo que deba ir empaquetado, actualizar de forma coherente y autorizada `build-installer.sh` y los tests/manifiestos relacionados).
+- **Cambios normales (PR)**: tests de regresión en `tests/` + entrada en `CHANGELOG.md` bajo una sección `## Unreleased` al principio (sin tocar `version.json` ni la versión visible de `index.html`; el mantenedor la renombra a `## vX.Y.Z` al preparar release) + documentación en `docs/development/` si afecta a comportamiento, operación o seguridad (causa raíz, cambios, seguridad/compatibilidad, validación ejecutada y limitaciones conocidas). Sigue `CONTRIBUTING.md`.
+- **Cuando la tarea autorice preparar release `X.Y.Z`**: renombrar/crear la sección `## vX.Y.Z` en `CHANGELOG.md` y actualizar de forma consistente `version.json`, `index.html` (`vX.Y.Z` visible e `installedAtLoad`), `RELEASE_NOTES_vX.Y.Z.md` (con `vX.Y.Z` en las primeras 5 líneas y resumen de cambios/seguridad/compatibilidad) y la documentación afectada (`README.md` y `README.en.md` si cambian instalación, URLs o comportamiento; `docs/development/` para diseño). Sincronizar `dist/` **solo** si la release lo decide explícitamente, construyendo desde las fuentes exactas del tag/commit de release y verificando su SHA-256 contra los artefactos oficiales. Verificar que no se incumple el límite de 2 MiB del instalador ni la allowlist de 21 archivos de `build-installer.sh`.
 - **Evidencia real en el resumen final**: comandos ejecutados y resultado (código de salida / nº de tests / omisiones), distinguiendo lo no ejecutado por falta de root, systemd, `node` o red. Los documentos históricos en `docs/development/` o `artifacts/` pueden reflejar estados antiguos («not published», «candidate»): no reescribirlos para falsear historia, pero tampoco citarlos como estado actual.

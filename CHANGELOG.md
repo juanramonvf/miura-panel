@@ -1,5 +1,7 @@
 # Changelog
 
+> Las versiones anteriores a v1.0.48 están documentadas en las notas de versión `RELEASE_NOTES_v1.0.35.md` … `RELEASE_NOTES_v1.0.47.md`.
+
 ## v1.0.52
 
 - Gestión Docker opcional con unidades oficiales para el broker restringido y el actualizador de versiones; el instalador las instala desactivadas y solo las activa mediante el opt-in local existente (`DASHBOARD_DOCKER_UPDATER=1` y `miura-panel-fleet docker-local-enable`). El reinicio coordinado tras el intercambio atómico del árbol web elimina el namespace obsoleto del broker y el fallo transitorio del colector.

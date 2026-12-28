@@ -176,8 +176,8 @@ Verified command-line alternatives:
 | Check fleet (synchronous) | Normal user, **no `sudo`** | `miura-panel-fleet check` |
 | Update fleet (synchronous) | Normal user, **no `sudo`**; interactive `[s/N]` confirmation; the final local update step invokes the updater via `sudo` and needs local `sudo` permission | `miura-panel-fleet update` |
 | Authorize/revoke key or primary role | On each target / locally **with `sudo`** | `sudo miura-panel-fleet allow '<ed25519 public key>'` / `sudo miura-panel-fleet revoke '<key>'`; `sudo miura-panel-fleet primary` / `sudo miura-panel-fleet secondary` (manage `fleet-role.json`; no web API is enabled) |
-| Optional Docker activation | With `sudo` | `sudo miura-panel-fleet docker-local-enable` / `docker-local-disable`, `sudo miura-panel-fleet docker-enable` / `docker-disable` |
-| Check panel update | `miura-panel-update --check` (use `sudo` to persist state) | `miura-panel-update --check` / `sudo miura-panel-update --check` |
+| Optional Docker activation | With `sudo` | `sudo miura-panel-fleet docker-local-enable` / `sudo miura-panel-fleet docker-local-disable`, `sudo miura-panel-fleet docker-enable` / `sudo miura-panel-fleet docker-disable` |
+| Check panel update | Any console user; `sudo` also saves state | `miura-panel-update --check` / `sudo miura-panel-update --check` |
 | Apply panel update | With `sudo` | `sudo miura-panel-update` |
 
 **CLI fleet setup (separate from the web UI)**
