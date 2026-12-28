@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/juanramonvf/miura-panel)](https://github.com/juanramonvf/miura-panel/releases/latest)
 [![Licencia: GPL v3](https://img.shields.io/badge/Licencia-GPLv3-blue.svg)](LICENSE)
 
-[English](README.en.md) · [Releases](https://github.com/juanramonvf/miura-panel/releases) · [Changelog](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md) · [Seguridad](SECURITY.md) · [Roadmap](ROADMAP.md)
+[English](README.en.md) · [Releases](https://github.com/juanramonvf/miura-panel/releases) · [Issues](https://github.com/juanramonvf/miura-panel/issues) · [Discussions](https://github.com/juanramonvf/miura-panel/discussions) · [Changelog](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md) · [Seguridad](SECURITY.md) · [Roadmap](ROADMAP.md)
 
 > **English summary:** Miura Panel is a monitoring and optional remote administration dashboard for Debian/Ubuntu servers with systemd. Read the complete [English guide](README.en.md).
 
@@ -18,6 +18,12 @@ Miura Panel es un panel ligero para servidores Debian/Ubuntu con systemd: VPS, h
 - **Gestión SSH de flota opcional** con receptor de comando forzado y permisos mínimos.
 - **Sin base de datos propia ni broker de mensajes**: colector por timer systemd cada 60 s, archivos JSON/conf planos y locks.
 - **Ayuda oficial enlazada desde la interfaz**: guía en <https://miura.srtgateway.ovh/help/> y novedades en <https://miura.srtgateway.ovh/news/>. La URL pública <https://juanramonvf.github.io/miura-panel/> es la página de feeds de actualización (`Miura Panel update feeds`), que enlaza el manifiesto estable `updates/stable.json`.
+
+> Si Miura Panel te resulta útil, dejar una [estrella en GitHub](https://github.com/juanramonvf/miura-panel) ayuda a que más gente lo encuentre. Para colaborar, tienes las tareas etiquetadas como [good first issue](https://github.com/juanramonvf/miura-panel/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) y la lista completa de [issues](https://github.com/juanramonvf/miura-panel/issues).
+
+![Interfaz de Miura Panel en modo demo local con métricas del sistema](docs/assets/miura-panel-demo.png)
+
+*Captura real de la demo local en modo demostración: los datos mostrados son 100 % sintéticos (sin datos reales del equipo).*
 
 ## Seguridad por diseño y lo que NO hace
 
