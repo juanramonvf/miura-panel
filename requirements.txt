@@ -1,0 +1,2 @@
+# Dependencia única de Python en runtime (también disponible en Debian/Ubuntu como python3-psutil).
+psutil

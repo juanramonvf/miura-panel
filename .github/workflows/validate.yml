@@ -34,7 +34,7 @@ jobs:
 
       - name: Install isolated integration dependencies
         run: |
-          python -m pip install --disable-pip-version-check psutil
+          python -m pip install --disable-pip-version-check -r requirements.txt
           if sudo test -e /usr/sbin/policy-rc.d; then
             sudo cp -a /usr/sbin/policy-rc.d "$RUNNER_TEMP/policy-rc.d.original"
             POLICY_WAS_PRESENT=1
