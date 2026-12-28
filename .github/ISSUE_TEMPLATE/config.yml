@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Seguridad — reporte privado de vulnerabilidades
+    url: https://github.com/juanramonvf/miura-panel/security/advisories/new
+    about: No publiques vulnerabilidades explotables en issues públicos. Lee SECURITY.md.
+  - name: Ayuda oficial de Miura Panel
+    url: https://miura.srtgateway.ovh/help/
+    about: Guía oficial de ayuda del panel (enlace que muestra la interfaz).
