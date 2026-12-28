@@ -1,18 +1,57 @@
 # Miura Panel
 
-Miura Panel presenta información del sistema mediante HTTP de solo lectura y permite configurar el acceso administrativo mediante HTTPS autenticado.
+[![Miura CI](https://github.com/juanramonvf/miura-panel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/juanramonvf/miura-panel/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/juanramonvf/miura-panel)](https://github.com/juanramonvf/miura-panel/releases/latest)
+[![Licencia: GPL v3](https://img.shields.io/badge/Licencia-GPLv3-blue.svg)](LICENSE)
 
-## v1.0.52
+[English](README.en.md) · [Releases](https://github.com/juanramonvf/miura-panel/releases) · [Changelog](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md) · [Seguridad](SECURITY.md) · [Roadmap](ROADMAP.md)
 
-Añade gestión Docker opcional y robusta: unidades oficiales del broker restringido y del actualizador instaladas desactivadas por defecto, activación local y remota explícitas, soporte de `environment_file` y archivos de entorno externos, comprobaciones de registro con timeouts y reintentos acotados, backups previos verificados obligatorios (`sqlite`, `postgres`, `mariadb` o `none` con confirmación), detección de cambios mayores/digests/etiquetas variables, orden por dependencias, healthchecks, rollback de compose/imagen/estado y resultados por operación. El instalador corrige el namespace del broker tras el swap web, evita el fallo transitorio del colector y muestra correctamente el estado HTTPS administrativo y diagnósticos de bind/allowlist.
+> **English summary:** Miura Panel is a monitoring and optional remote administration dashboard for Debian/Ubuntu servers with systemd. Read the complete [English guide](README.en.md).
 
-Refuerza la validación del instalador, las actualizaciones y el rollback, preservando la configuración y el estado de servicios/timers. La actualización y comprobación manual requieren HTTPS con sesión administradora; el panel observa progreso/reconexión y evita recargas completas.
+## Qué es Miura Panel
 
-En una instalación nueva normal, el instalador ofrece el asistente de primer arranque: selecciona explícitamente las redes/interfases LAN, WireGuard (`wg*`), ZeroTier (`zt*`) y peers Tailscale descubiertos localmente; no toca el firewall. Docker, interfaces virtuales y loopback no se ofrecen. Cada peer Tailscale se autoriza individualmente (/32), nunca todo el rango CGNAT. Si no puede enumerar interfaces, ofrece introducir CIDR privados explícitos; el valor inicial queda solo en loopback.
+Miura Panel es un panel ligero para servidores Debian/Ubuntu con systemd: VPS, homelabs y máquinas de pequeña infraestructura que quieren visibilidad y administración acotada sin montar bases de datos ni brokers propios. Todo el estado vive en archivos JSON y de configuración.
 
-Si habilitas HTTPS, el mismo asistente crea la cuenta administradora, configura el certificado y valida el endpoint antes de activar el servicio. Puedes usar un certificado local autofirmado, un PEM existente o Let’s Encrypt. El HTTPS escucha en las interfaces de red, pero aplica la allowlist y exige sesión autenticada. El instalador no abre puertos ni cambia reglas de firewall. Al terminar muestra las URL HTTP y HTTPS exactas; el panel HTTP muestra un enlace a administración HTTPS cuando está activa.
+- **Vista HTTP de solo lectura** (`live.py`, usuario `www-data`, puerto `DASHBOARD_PORT`, 8766 por defecto): CPU, RAM, temperaturas, carga, discos y SMART (`smartctl` opcional; `DASHBOARD_SMART=0` lo desactiva), estado Docker e imágenes actualizables, servicios systemd fallidos, actualizaciones APT (`apt list`/`apt-get -s upgrade`), red/IP/VPN y clima/IP pública con caché, historial de 7 días (`history.json`) y preferencias visuales (`/api/preferences`, JSON same-origin; en modo demo las escrituras devuelven 403).
+- **Administración HTTPS opcional** (`admin-web.py`, usuario `sep-admin`, puerto `DASHBOARD_PORT+1`, 8767 por defecto): sesiones, CSRF, allowlist y control de actualización del propio panel y de flota/Docker según el estado documentado más abajo.
+- **Gestión Docker opcional** con backups verificados obligatorios y recuperación manual ante migraciones de datos fallidas.
+- **Gestión SSH de flota opcional** con receptor de comando forzado y permisos mínimos.
+- **Sin base de datos propia ni broker de mensajes**: colector por timer systemd cada 60 s, archivos JSON/conf planos y locks.
+- **Ayuda oficial enlazada desde la interfaz**: guía en <https://miura.srtgateway.ovh/help/> y novedades en <https://miura.srtgateway.ovh/news/>. La URL pública <https://juanramonvf.github.io/miura-panel/> es la página de feeds de actualización (`Miura Panel update feeds`), que enlaza el manifiesto estable `updates/stable.json`.
 
-Verifica y ejecuta el instalador autocontenido publicado:
+## Seguridad por diseño y lo que NO hace
+
+- **Separación de privilegios**: `www-data` sirve HTTP de solo lectura; `sep-admin` (sin shell, `/usr/sbin/nologin`) ejecuta la administración HTTPS; `sep-fleet` (sin shell) atiende SSH con comando forzado; `root` queda acotado al colector (`server-dashboard-collector.timer`, `OnUnitActiveSec=60s`, oneshot con `ProtectSystem=strict`), broker Docker, updater y helpers de socket.
+- **Allowlist de red fail-closed**: `DASHBOARD_ALLOWED_NETWORKS` admite solo loopback `127.0.0.0/8`, RFC1918 `10/8`, `172.16/12`, `192.168/16` y CGNAT/Tailscale `100.64.0.0/10`, con loopback siempre incluido. Una lista vacía, inválida o con redes no autorizadas hace que `parse_allowed_networks` devuelva `()` (fail-closed); en upgrades o listeners no-loopback sin allowlist válida no se arranca el servicio.
+- **Admin HTTPS endurecido**: contraseña PBKDF2-SHA256 con 510.000 iteraciones (`admin.json` en `/etc/spanish-empire-panel/`), sesiones en memoria, cookie `sep_adm`, CSRF `X-SEP-CSRF`, comprobación `allowed_origin`/same-origin, cabeceras HSTS/CSP, rate limit, recuperación/cambio de correo por SMTP (`smtplib`) y recuperación local con `sudo miura-panel-admin-setup --recover`. La unidad aplica `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, `ProtectSystem=strict` y `UMask=0077`.
+- **Certificados**: autofirmado local con `openssl`, PEM existente o Let's Encrypt con `certbot` (solo puede instalar `certbot` vía apt con consentimiento explícito del operador en `admin-setup`).
+- **Flota SSH con mínimo privilegio**: `sep-fleet` usa comando forzado `restrict,command=".../spanish-empire-panel-fleet-receiver"` que solo acepta `check`, `update`, `docker-probe` y `docker`. El `sudoers` escrito por `fleet.py` es solo para `sep-fleet` (`--fleet-apply`, `--check` del updater y wrapper `miura-panel-fleet-docker` con JSON por stdin ≤ 4096 bytes y acciones allowlist `probe/list/update_one/update_group/update_all/status`).
+- **El instalador NO crea reglas sudoers para `sep-admin`**. Solo elimina la regla legacy acotada de `server-dashboard-admin-local-update.service` si coincide exactamente (permiso `440`, sin hardlinks, contenido exacto); si difiere, aborta sin tocar.
+- **Actualización local desde la web** («Actualizar solo este panel»): same-origin, sesión y CSRF; el backend usa el socket Unix `/run/server-dashboard-admin-update/trigger.sock` (grupo `sep-admin`, modo `0660`, `Accept=yes`, `MaxConnections=1`). El helper `admin-update-trigger.py` valida `SO_PEERCRED` (UID de `sep-admin`), lee exactamente `START\n` y solo inicia `server-dashboard-admin-local-update.service`. Sin sudo, conservando `NoNewPrivileges` y capabilities vacías.
+- **Límites deliberados**: Miura **no** toca firewall (`nftables`/`ufw`/`iptables`), DNS, router ni configuración VPN. En instalación `--normal` no descarga paquetes (`python3-psutil` y `openssl` deben estar presentes previamente).
+- **Desinstalador conservador**: usa el manifiesto de propiedad `/var/lib/server-dashboard/miura-owned.json` y solo elimina archivos regulares con hash, propietario y modo coincidentes.
+- **Releases inmutables**: GitHub Releases con SHA-256 y manifiestos Pages no descendentes en <https://juanramonvf.github.io/miura-panel/updates/stable.json> (sirviendo `1.0.52`).
+- **Fixture TLS de test desactivada por defecto**: solo con `DASHBOARD_TEST_UPDATE_FIXTURE_DIR=/var/lib/server-dashboard/test-update-fixture`, bind exactamente `127.0.0.1` y ficheros root-owned se sirven rutas fijas de feed/installer/redirect lento en admin HTTPS (`127.0.0.1:8767`). El updater acepta CA local de test solo con esa configuración exacta; el modo normal exige HTTPS con CA del sistema y no permite URLs arbitrarias ni redirects fuera del origen aprobado.
+
+## Requisitos
+
+Destino:
+
+- Debian o Ubuntu con systemd activo, `groupadd` y `useradd`.
+- Python 3, `python3-psutil` y `openssl` (instalación `--normal` no descarga paquetes; si faltan: `sudo apt install python3-psutil openssl`).
+- Sistema de archivos que permita `chmod 2770`/bit setgid. En sistemas montados con `nosuid` (común en algunos LXC/contenedores) `install-spanish-empire-panel.sh:1327` devuelve `EPERM` («Operación no permitida») y el instalador `--normal`/`--demo` aborta, también con instaladores históricos. La demo directa con `live.py` sí funciona en `nosuid`.
+- Opcionales: `smartctl` (SMART), Docker/Compose y `skopeo` (gestión Docker), `certbot` (Let's Encrypt con consentimiento), OpenSSH (`ssh`/`scp`, destino de flota), `tailscale` (`tailscale status --json` para descubrir peers `/32`).
+
+Desarrollo:
+
+- Python 3 con `psutil` (`requirements.txt`).
+- Clon git con historia completa (sin `--depth 1`: los tests consultan el commit `b262303...` de `v1.0.34`).
+- `bash`, `sha256sum`, `systemd-analyze` para empaquetado.
+- `node` opcional para las pruebas JavaScript de `tests/test_frontend_refresh.py` (se omiten limpiamente si falta).
+
+## Instalación rápida (v1.0.52)
+
+Instalador autocontenido publicado (`1.844.051` bytes, < 2 MiB; SHA-256 `8c1c8c296df773f089df0b7e3184f638556a388aafd5b8bfb159db4d5afbc219`):
 
 ```sh
 curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.52/install-spanish-empire-panel-v1.0.52.sh
@@ -21,63 +60,165 @@ sha256sum -c install-spanish-empire-panel-v1.0.52.sh.sha256
 sudo bash install-spanish-empire-panel-v1.0.52.sh --normal
 ```
 
-La administración puede omitirse y configurarse más adelante desde consola con `sudo miura-panel-admin-setup`. Sin una terminal interactiva, el instalador no solicita credenciales ni activa HTTPS; la vista HTTP mantiene el modo de solo lectura.
+En una instalación nueva interactiva con TTY, `--normal` ofrece un asistente de primer arranque: parte de loopback y permite elegir explícitamente candidatos LAN, WireGuard (`wg*`), ZeroTier (`zt*`) y peers individuales Tailscale (`/32`, mediante `tailscale status --json`); nunca ofrece CGNAT completo ni Docker/virtuales, y permite introducir CIDR manuales como alternativa. Opcionalmente configura HTTPS (certificado local autofirmado, PEM existente o Let's Encrypt) creando la cuenta administradora y validando el endpoint antes de activar `server-dashboard-admin.service`; al terminar muestra las URL exactas. Sin TTY (o si se omite), el instalador no pide credenciales ni activa HTTPS y la administración puede configurarse después con `sudo miura-panel-admin-setup` (recuperación local: `--recover`).
 
-El comando de actualización es `sudo miura-panel-update`. Se conserva `spanish-empire-panel-update` por compatibilidad con unidades antiguas.
+- Vista HTTP: `http://<IP>:8766/`.
+- Administración HTTPS (si está activa): `https://<IP>:8767/`.
+- Puertos configurables con `DASHBOARD_PORT` (admin en `DASHBOARD_PORT+1`).
+- Alias y rutas conservados: `miura-panel-update`/`spanish-empire-panel-update`, `miura-panel-admin-setup` (y alias legacy `spanish-empire-panel-admin-setup` si existía), `/var/www/server-dashboard`, `/etc/server-dashboard.conf`, `/etc/spanish-empire-panel`, `/var/lib/server-dashboard`, `/var/lib/spanish-empire-panel-admin`.
 
-Las actualizaciones no repiten el asistente ni vuelven a pedir credenciales. Conservan `/etc/server-dashboard.conf`, credenciales (hash/salt), certificados, redes y estado administrativo. Si el primer ingreso de contraseñas no coincide, el asistente lo vuelve a solicitar. `--purge-data` solo elimina `/etc/server-dashboard.conf` si el manifiesto demuestra que Miura lo creó y el hash/propietario/modo siguen intactos; configuración ambigua o modificada queda preservada. Dependencias compartidas y archivos ajenos nunca se eliminan.
+## Probar en local sin instalar en el sistema (modo demo)
 
-## Pruebas aisladas
+### Vía A: demo directa con `live.py` (sin instalador, solo loopback)
 
-Para instalar en un prefijo temporal sin iniciar servicios del anfitrión:
+Funciona también en sistemas `nosuid` y fue verificada en puerto libre y en `8766`. Requiere `python3-psutil` porque `live.py` importa `psutil` al cargarse, aunque los datos demo son 100 % sintéticos y embebidos (`hostname` `miura-demo`, IPs de documentación `192.0.2.10`/`203.0.113.20`).
+
+```sh
+# Ejecutar desde la raíz del repositorio clonado
+DEMO_ROOT="$(mktemp -d /tmp/miura-demo.XXXXXX)"
+mkdir -p "$DEMO_ROOT/etc" "$DEMO_ROOT/var/www/server-dashboard/assets"
+cp index.html "$DEMO_ROOT/var/www/server-dashboard/"
+cp sep-logo.png "$DEMO_ROOT/var/www/server-dashboard/assets/sep-logo.png"
+printf 'DASHBOARD_MODE=demo\nDASHBOARD_HTTP_BIND_IP=127.0.0.1\nDASHBOARD_ALLOWED_NETWORKS=127.0.0.0/8\nDASHBOARD_PORT=8766\n' \
+  > "$DEMO_ROOT/etc/server-dashboard.conf"
+MIURA_ROOT_PREFIX="$DEMO_ROOT" python3 live.py
+```
+
+Abre `http://127.0.0.1:8766/` (verás el banner `MODO DEMOSTRACIÓN`). Si el puerto está ocupado, edita `DASHBOARD_PORT` en `"$DEMO_ROOT/etc/server-dashboard.conf"` antes de arrancar. `/admin.html` y `*.py` responden 404 y `POST /api/preferences` devuelve 403 por ser de solo lectura. Para parar pulsa `Ctrl+C` y limpia únicamente la ruta temporal que hayas creado:
+
+```sh
+rm -rf -- "$DEMO_ROOT"
+```
+
+### Vía B: instalador aislado con `MIURA_ROOT_PREFIX`
+
+El artefacto `dist/install-spanish-empire-panel-v1.0.52.sh` está versionado en el repositorio:
 
 ```sh
 MIURA_ROOT_PREFIX=/tmp/miura-test-root bash dist/install-spanish-empire-panel-v1.0.52.sh --normal
+# o --demo
 ```
 
-En ese modo, el instalador usa `systemctl --root` solo para preparar enlaces de arranque bajo el prefijo. No arranca ni modifica el gestor systemd del anfitrión.
+En este modo el instalador usa `systemctl --root` solo para preparar enlaces de arranque bajo el prefijo, sin arrancar ni modificar el systemd del anfitrión. Requiere un sistema de archivos que no sea `nosuid` (por `chmod 2770` en `var/lib/server-dashboard/preferences`). Tras parar los procesos asociados al prefijo, elimina solo tu directorio temporal: `rm -rf -- /tmp/miura-test-root`.
 
-## Desinstalación (builds con manifiesto de propiedad)
+## Actualización
 
-En la web oficial puedes copiar el comando de desinstalación verificado y ejecutarlo en la terminal del servidor. `sudo miura-panel-uninstall` detiene y deshabilita las unidades de Miura y elimina únicamente archivos regulares cuyo SHA-256 coincide con el manifiesto de propiedad creado por el instalador. Configuración y datos se conservan, incluidos los JSON de ejecución del dashboard. `sudo miura-panel-uninstall --purge-data` elimina además los directorios de datos Miura y los seis JSON de ejecución enumerados; los datos web solo se borran si son archivos regulares, sin hardlinks, escritura de grupo/otros ni ownership ajeno. La configuración bajo `/etc` se conserva incluso con purge. Paquetes/dependencias y cuentas/grupos del sistema nunca se eliminan automáticamente salvo las cuentas dedicadas registradas como creadas. Una instalación antigua sin manifiesto, o con archivos modificados, se rechaza conservadoramente y requiere copia/inspección manual.
+- Aplicar: `sudo miura-panel-update` (también existe el alias `spanish-empire-panel-update`).
+- Comprobar sin aplicar: `miura-panel-update --check` (imprime JSON con el estado; solo escribe estado en disco si se ejecuta como root: `sudo miura-panel-update --check`). `--fleet-apply` es interno para flota/unidad de actualización; sin argumentos aplica con confirmación.
+- Las actualizaciones conservan `/etc/server-dashboard.conf`, certificados, credenciales (hash/salt), redes y estado de unidades; no repiten el asistente ni piden credenciales.
+- Contrato: manifiesto JSON por HTTPS (máximo 64 KiB, `MAX_MANIFEST = 65536`, claves `version`, `installer`, `sha256`) y verificación de SHA-256 y `bash -n` antes de ejecutar el instalador. No se admiten credenciales en URL ni redirects fuera del origen aprobado.
+- **Límite de tamaño**: `update.py` actual admite hasta 8 MiB (`MAX_INSTALLER`), pero la política de release (`package_release.py`, `MAX_LEGACY_INSTALLER`) exige instalador ≤ 2 MiB para mantener compatibilidad con paneles que aún usan el actualizador v1.0.34 (cuyo límite real era 2 MiB). Ver [docs/release-migration.md](docs/release-migration.md) y [RELEASE_NOTES_v1.0.52.md](RELEASE_NOTES_v1.0.52.md).
 
-La acción HTTPS local de actualización requiere same-origin, sesión y CSRF. Después envía una petición fija a un socket Unix root-owned accesible solo por `sep-admin`; el helper valida `SO_PEERCRED` y un opcode constante, sin sudo, argumentos HTTP ni `systemctl` general. El helper únicamente puede iniciar `server-dashboard-admin-local-update.service`. El socket y helper mantienen `NoNewPrivileges`, capabilities vacías y rutas/propietario comprobados por el instalador.
+## Desinstalación
 
-La fixture TLS de test está desactivada por defecto. Solo con `DASHBOARD_TEST_UPDATE_FIXTURE_DIR=/var/lib/server-dashboard/test-update-fixture`, bind exactamente `127.0.0.1` y ficheros root-owned se sirven rutas fijas de feed/installer/redirect lento en admin HTTPS (`127.0.0.1:8767`). El updater acepta CA local de test solo con esa configuración exacta; el modo normal exige HTTPS con CA del sistema y no permite URLs arbitrarias ni redirects fuera del origen aprobado.
+`sudo miura-panel-uninstall` detiene y deshabilita las unidades de Miura y elimina solo archivos regulares cuyo SHA-256, propietario y modo coinciden con el manifiesto de propiedad generado por el instalador.
 
-Requisitos del destino: Debian o Ubuntu con systemd, Python 3, `python3-psutil`, `openssl`, `groupadd` y `useradd`. El instalador no descarga paquetes ni cambia el firewall. La cuenta de servicio `sep-admin` no tiene shell interactiva; HTTP sigue siendo de solo lectura.
+- Sin `--purge-data` conserva `/etc/server-dashboard.conf` y los datos.
+- Con `sudo miura-panel-uninstall --purge-data` elimina además los directorios de datos de Miura y los JSON de ejecución previstos (`PURGE_DATA`). `/etc/server-dashboard.conf` se elimina **únicamente** mediante `remove_owned_config` si existe la entrada `config` en el manifiesto y coinciden huella `sha256` y metadatos `uid`/`gid`/`mode`; si la configuración fue modificada o no tiene huella exacta, se conserva.
+- Nunca elimina paquetes ni cuentas/grupos del sistema, salvo cuentas dedicadas registradas como creadas que sigan cumpliendo condiciones estrictas. Una instalación sin manifiesto o con archivos ajenos/modificados se rechaza conservadoramente y requiere copia/inspección manual.
+- El instalador también soporta `--upgrade` (requiere instalación previa y no se combina con `--normal`/`--demo`) y `--rollback [dir]`.
 
 ## Gestión Docker local, remota y backups
 
 El instalador incluye las unidades `server-dashboard-docker-action.service`, `server-dashboard-docker-updates.service` y `server-dashboard-docker-updates.timer`, desactivadas por defecto. La gestión Docker es opcional y no se activa en equipos sin Docker:
 
 - Activación local explícita: `sudo miura-panel-fleet docker-local-enable` (fija `DASHBOARD_DOCKER_UPDATER=1`, arranca el broker y el actualizador). Desactivación: `sudo miura-panel-fleet docker-local-disable`.
-- Autorización remota independiente por destino: `sudo miura-panel-fleet docker-enable`; revocación: `sudo miura-panel-fleet docker-disable`. El permiso solo permite al usuario SSH forzado `sep-fleet` ejecutar el broker JSON restringido; no concede shell ni root general.
-- Tras cada actualización del árbol web, el instalador reinicia el broker para renovar su namespace systemd y pausa brevemente colector/actualizador para evitar escrituras durante el intercambio. El colector reintenta escrituras atómicas transitorias.
-
-Antes de modificar un contenedor, el broker exige una estrategia de backup verificada en `/etc/spanish-empire-panel/docker-backups.json` (propiedad root, modo 0600 recomendado). Ejemplo:
+- Autorización remota independiente por destino: `sudo miura-panel-fleet docker-enable`; revocación: `sudo miura-panel-fleet docker-disable`. Solo permite al usuario SSH forzado `sep-fleet` ejecutar el broker JSON restringido; no concede shell ni root general.
+- Tras cada actualización del árbol web, el instalador reinicia el broker para renovar su namespace systemd y pausa brevemente colector/actualizador para evitar escrituras durante el intercambio; el colector reintenta escrituras atómicas transitorias.
+- El broker serializa una operación a la vez. Antes de modificar un contenedor exige una estrategia de backup verificada en `/etc/spanish-empire-panel/docker-backups.json` (propiedad root, modo `0600` recomendado). Ejemplo:
 
 ```json
 {
   "containers": {
-    "navidrome": {"strategy": "sqlite", "path": "/srv/navidrome/data/navidrome.db"},
-    "espocrm-db": {
-      "strategy": "mariadb", "container": "espocrm-db",
-      "database": "espocrm", "user": "espocrm", "password_env": "MARIADB_PASSWORD"
+    "miapp-db": {"strategy": "sqlite", "path": "/srv/miapp/data/miapp.db"},
+    "miapp-mariadb": {
+      "strategy": "mariadb", "container": "miapp-mariadb",
+      "database": "miapp", "user": "miapp", "password_env": "MARIADB_PASSWORD"
     },
-    "immich_server": {
-      "strategy": "postgres", "container": "immich_postgres",
-      "database": "immich", "user": "postgres", "password_env": "POSTGRES_PASSWORD"
+    "miapp-postgres": {
+      "strategy": "postgres", "container": "miapp-postgres",
+      "database": "miapp", "user": "postgres", "password_env": "POSTGRES_PASSWORD"
     },
     "stateless-example": {"strategy": "none", "acknowledge": true}
   }
 }
 ```
 
-Las copias se guardan en `/var/backups/miura-docker` con manifiesto SHA-256, datos de restauración y cobertura comprobada contra los montajes reales, incluyendo una instantánea de los archivos Compose y de entorno utilizados. `none` exige `acknowledge=true` explícito y solo se acepta si el contenedor no tiene montajes persistentes con escritura. SQLite exige que la base esté en un montaje persistente y que no haya otros archivos/montajes no cubiertos; PostgreSQL/MariaDB solo se aceptan si el contenedor objetivo no tiene datos persistentes locales sin cubrir. Sin estrategia fiable o cobertura verificada la actualización queda bloqueada. Si falla una actualización con datos persistentes tras recrear el contenedor, no se arranca automáticamente la versión anterior: se detiene el servicio, se conserva el backup verificado y se muestra «Recuperación manual requerida» con instrucciones y marcador `/var/lib/server-dashboard/docker-recovery/<contenedor>.json`. Los cambios mayores, las imágenes fijadas por digest, las versiones gestionadas por variables y los contenedores detenidos no se actualizan en lote. Las operaciones muestran resultados por contenedor, esperan healthchecks y nunca declaran rollback exitoso si los datos no se han recuperado.
+- Las copias se guardan en `/var/backups/miura-docker` con manifiesto SHA-256, datos de restauración y cobertura comprobada contra los montajes reales, incluyendo instantánea de archivos Compose y de entorno. Reglas estrictas: `sqlite` exige base en montaje persistente y no otros archivos/montajes sin cubrir (verificación con `sqlite3` API y `PRAGMA integrity_check`); `postgres` usa `pg_dump`; `mariadb` usa `mariadb-dump`; `none` exige `acknowledge=true` y solo se acepta sin montajes persistentes con escritura. Sin estrategia fiable o cobertura verificada, la actualización se bloquea.
+- Actualización ordenada por `depends_on`, espera de healthchecks (`DASHBOARD_DOCKER_HEALTH_TIMEOUT`, 180 s por defecto) y comprobación de registro con timeouts (`DASHBOARD_DOCKER_CHECK_TIMEOUT`, 180 s) mediante `docker inspect`/`skopeo` con backoff.
+- Rollback de Compose/imagen/estado, pero si falla una migración de datos persistentes tras recrear el contenedor **no** se arranca la imagen anterior: se detiene el servicio, se conserva el backup verificado y se deja «Recuperación manual requerida» con instrucciones y marcador `/var/lib/server-dashboard/docker-recovery/<contenedor>.json`.
+- Exclusiones de actualización en lote: cambios mayores, imágenes fijadas por digest, versiones gestionadas por variables y contenedores detenidos.
+- Archivos de entorno externos: se respetan los `--env-file` declarados por Compose (`com.docker.compose.project.environment_file`) validando que queden dentro de `DASHBOARD_COMPOSE_ROOTS` (por defecto `/srv`).
+- `docker probe` distingue actualizador desactivado, permiso insuficiente, Docker ausente, broker ausente y falta de autorización remota.
 
-Para varias tomas de entorno externas se respetan los `--env-file` declarados por Compose (`com.docker.compose.project.environment_file`), validando que estén dentro de `DASHBOARD_COMPOSE_ROOTS`. `docker probe` distingue actualizador desactivado, permiso insuficiente, Docker ausente, broker ausente y falta de autorización remota.
+Limitaciones documentadas (`docs/development/v1.0.52-docker-robustness.md`): `ReadWritePaths` por defecto abarca `/srv` y `/opt` (otras raíces Compose requieren drop-in systemd); solo existen las 4 estrategias de backup indicadas; las migraciones de datos que fallan tras recrear requieren recuperación manual; la matriz ARM64/Debian 12 depende de los runners y entornos disponibles.
+
+## Flota SSH y acciones web: estado en v1.0.52
+
+En la administración HTTPS funcionan la gestión de destinos/claves y escaneo de huella SSH, el Docker remoto (`docker-remote` con allowlist de operaciones y confirmación) y «Actualizar solo este panel» (socket Unix seguro con `SO_PEERCRED`).
+
+En cambio, **4 acciones de la interfaz fallan cerradas** en v1.0.52 con un aviso de error HTTP 400 JSON y no modifican el sistema:
+
+| Acción web | Unidad que intenta lanzar |
+|---|---|
+| «Comprobar todos» (`check`) | `server-dashboard-admin-fleet-check.service` |
+| «Actualizar todos» (`update-all`, requiere rol principal activo) | `server-dashboard-admin-fleet-update.service` |
+| «★ Designar como principal» / «Quitar rol principal» (`primary`) | `server-dashboard-admin-primary.service` / `server-dashboard-admin-secondary.service` |
+| Botón `↻` de cabecera (`update-check`, visible con sesión HTTPS) | `server-dashboard-update-check.service` (también intentado por `check`) |
+
+Causa técnica: `admin-web.py` llama a `sudo_exact()` (`/usr/bin/sudo -n systemctl start --no-block ...`) sobre unidades que nunca fueron definidas en ningún instalador del repositorio. `sep-admin` no tiene sudoers y la unidad tiene `NoNewPrivileges=true` y `RestrictSUIDSGID=true`; el fallo es cerrado, no hay escalada de privilegios ni cambios en el sistema y no existe fallback a `admin-fleet.py`. Además, el `except subprocess.CalledProcessError` de `admin-web.py` no captura el `ValueError` real. Conclusión estática basada en código e historial git, no probada sobre una instancia real en ejecución. **No añadas permisos sudoers a `sep-admin` ni quites `NoNewPrivileges` como solución**; la corrección está planificada en [ROADMAP.md](ROADMAP.md).
+
+Alternativas verificadas por consola:
+
+| Objetivo | Quién lo ejecuta | Comando |
+|---|---|---|
+| Inicializar clave y lista de destinos de la CLI | Usuario normal, **sin `sudo`** | `miura-panel-fleet init` |
+| Listar destinos | Usuario normal, **sin `sudo`** | `miura-panel-fleet list` |
+| Añadir/eliminar destino | Usuario normal, **sin `sudo`** | `miura-panel-fleet add "<nombre>" <host> [--port 22]` / `miura-panel-fleet remove <nombre>` |
+| Comprobar flota (síncrono) | Usuario normal, **sin `sudo`** | `miura-panel-fleet check` |
+| Actualizar flota (síncrono) | Usuario normal, **sin `sudo`**; confirmación interactiva `[s/N]`; el paso final de actualización de este equipo invoca el updater con `sudo` y requiere permiso `sudo` local | `miura-panel-fleet update` |
+| Autorizar/revocar clave o rol principal | En cada destino / local **con `sudo`** | `sudo miura-panel-fleet allow '<clave pública ed25519>'` / `sudo miura-panel-fleet revoke '<clave>'`; `sudo miura-panel-fleet primary` / `sudo miura-panel-fleet secondary` (gestionan `fleet-role.json`; no habilitan API web) |
+| Activación Docker opcional | Con `sudo` | `sudo miura-panel-fleet docker-local-enable` / `sudo miura-panel-fleet docker-local-disable`, `sudo miura-panel-fleet docker-enable` / `sudo miura-panel-fleet docker-disable` |
+| Comprobar actualización del panel | Cualquier usuario en consola; con `sudo` guarda además el estado | `miura-panel-update --check` / `sudo miura-panel-update --check` |
+| Aplicar actualización del panel | Con `sudo` | `sudo miura-panel-update` |
+
+**Puesta en marcha de la CLI de flota (independiente de la web)**
+
+1. En el equipo gestor, como tu usuario normal y **sin `sudo`** (requiere `openssh-client`): `miura-panel-fleet init`. Genera la clave `~/.ssh/sep_fleet_ed25519` y la lista de destinos en `~/.config/spanish-empire-panel/fleet.json` (permisos `0700`/`0600`) e imprime la orden `sudo miura-panel-fleet allow '<clave pública>'`.
+2. En cada servidor destino, una sola vez y con `sudo`: `sudo miura-panel-fleet allow '<clave pública ed25519>'` (crea el usuario `sep-fleet`, su `authorized_keys` con `restrict,command=".../spanish-empire-panel-fleet-receiver"` y el `sudoers` validado con `visudo -cf`).
+3. En el equipo gestor, con tu usuario normal: verifica la huella SSH del destino y añádela a tu `~/.ssh/known_hosts` (la CLI usa `StrictHostKeyChecking=yes` y no añade claves automáticamente). Opcionalmente, si este panel es el principal, ejecuta con `sudo`: `sudo miura-panel-fleet primary` (escribe el `fleet-role.json` global; no habilita API web). Para retirarlo: `sudo miura-panel-fleet secondary`.
+4. En el equipo gestor, con tu usuario normal: `miura-panel-fleet add "<nombre>" <host> [--port 22]` (valida la conexión SSH antes de guardar; máximo 100 destinos), `miura-panel-fleet list`, `miura-panel-fleet check` y `miura-panel-fleet update` (interactivo).
+
+Nota: la lista de destinos y la clave SSH de la CLI viven en el home del usuario que la ejecuta y son **independientes** de los destinos y la clave que gestiona la interfaz web (estado de `sep-admin`). Un equipo añadido solo por la web no aparece en `miura-panel-fleet list` hasta configurar el alta de la CLI.
+
+## Desarrollo y tests
+
+```sh
+python3 -m venv .venv && . .venv/bin/activate
+python3 -m pip install -r requirements.txt
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
+```
+
+Para probar cambios de código, construye un paquete propio y exporta `MIURA_INSTALLER_PATH`/`MIURA_MANIFEST_PATH` antes de lanzar los tests (detalles y comandos exactos en [CONTRIBUTING.md](CONTRIBUTING.md)). En entornos con `nosuid`, la suite completa falla en `chmod 2770`/setgid aunque el código sea correcto; sin `node` se omiten limpiamente las pruebas JS. Los resultados reales medidos aquí y un subconjunto reproducible en verde están en [docs/lanzamiento-2026-12-28.md](docs/lanzamiento-2026-12-28.md). Los tests privilegiados con `sudo` y la integración systemd/TLS/SSH se ejecutan solo en CI o VMs desechables.
+
+## Documentación
+
+| Documento | Contenido |
+|---|---|
+| [README.en.md](README.en.md) | Guía completa en inglés. |
+| [ROADMAP.md](ROADMAP.md) | Prioridades propuestas sin fechas ni compromisos. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Flujo de contribución, entorno, tests y reglas de seguridad. |
+| [SECURITY.md](SECURITY.md) | Modelo de seguridad y reporte privado de vulnerabilidades (ES/EN). |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Normas de convivencia del proyecto. |
+| [CHANGELOG.md](CHANGELOG.md) | Cambios por versión. |
+| [RELEASE_NOTES_v1.0.52.md](RELEASE_NOTES_v1.0.52.md) | Notas de la release actual. |
+| [docs/release-migration.md](docs/release-migration.md) | Contrato de actualización y migración de releases. |
+| [docs/development/v1.0.52-docker-robustness.md](docs/development/v1.0.52-docker-robustness.md) | Diseño y limitaciones Docker de v1.0.52. |
+| [docs/development/v1.0.51-unit-state-rollback.md](docs/development/v1.0.51-unit-state-rollback.md) | Estado de unidades y rollback en v1.0.51. |
+| [AGENTS.md](AGENTS.md) | Guía operativa del repositorio, también para agentes de IA. |
+| [docs/lanzamiento-2026-12-28.md](docs/lanzamiento-2026-12-28.md) | Auditoría de preparación de lanzamiento y resultados de pruebas. |
+| [Ayuda oficial](https://miura.srtgateway.ovh/help/) · [Novedades](https://miura.srtgateway.ovh/news/) · [Releases](https://github.com/juanramonvf/miura-panel/releases) | Recursos públicos en línea. |
 
 ## Licencia y marca
 
-Código fuente: GNU GPL v3. Consulta [LICENSE](LICENSE). El nombre y logotipo Miura tienen condiciones independientes en [TRADEMARKS.md](TRADEMARKS.md).
+Código fuente bajo GNU GPL v3: consulta [LICENSE](LICENSE). El nombre y el logotipo Miura tienen condiciones independientes en [TRADEMARKS.md](TRADEMARKS.md); las versiones modificadas deben identificarse como no oficiales.

@@ -1,0 +1,39 @@
+name: Propuesta de mejora
+description: Propón una mejora concreta para Miura Panel.
+title: "[Mejora] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Antes de abrir la propuesta, revisa [ROADMAP.md](https://github.com/juanramonvf/miura-panel/blob/main/ROADMAP.md). El roadmap no implica fechas ni compromisos de entrega, y las propuestas se evalúan según su utilidad y mantenimiento.
+        No incluyas secretos, datos personales ni configuraciones privadas sin anonimizar.
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Caso de uso o problema real
+      description: Describe el problema concreto que quieres resolver y en qué entorno real ocurre.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Propuesta concreta
+      description: Explica la mejora deseada, el comportamiento esperado y los límites que debería respetar.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impacto en seguridad, compatibilidad y mantenimiento
+      description: Indica si afecta a privilegios, allowlist, HTTPS, actualizador, compatibilidad legacy, payload o carga de mantenimiento.
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas consideradas
+      description: Opcional. Otras soluciones o workarounds que hayas valorado.
+    validations:
+      required: false

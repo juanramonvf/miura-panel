@@ -1,0 +1,61 @@
+name: Reporte de error
+description: Informa de un comportamiento incorrecto reproducible en Miura Panel.
+title: "[Error] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **No pegues contraseñas, claves privadas, tokens, cookies, contenido de `admin.json` real, claves SSH ni `docker-backups.json` sin anonimizar.**
+        No incluyas nombres de host personales ni rutas privadas sin sanear.
+
+        Si has encontrado una **vulnerabilidad explotable**, no la publiques aquí: repórtala de forma privada según [SECURITY.md](https://github.com/juanramonvf/miura-panel/blob/main/SECURITY.md) en https://github.com/juanramonvf/miura-panel/security/advisories/new.
+  - type: textarea
+    id: version
+    attributes:
+      label: Versión de Miura Panel
+      description: Copia el contenido de `version.json` o indica la versión del paquete instalado.
+      placeholder: '{"version": "1.0.52"}'
+    validations:
+      required: true
+  - type: textarea
+    id: os_info
+    attributes:
+      label: Sistema operativo y arquitectura
+      description: Incluye la salida de `cat /etc/os-release` y `uname -m`. Omite el nombre de host o cualquier dato personal.
+      render: shell
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Modo de ejecución
+      options:
+        - normal
+        - demo
+        - No estoy seguro/a
+    validations:
+      required: false
+  - type: textarea
+    id: expected
+    attributes:
+      label: Comportamiento esperado
+      description: Qué debería haber ocurrido.
+    validations:
+      required: true
+  - type: textarea
+    id: actual_and_steps
+    attributes:
+      label: Comportamiento actual y pasos para reproducir
+      description: Describe lo que ocurre realmente y la secuencia mínima de pasos para reproducirlo.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Registros o diagnóstico relevante
+      description: Opcional. Pega solo fragmentos relevantes y sanitizados (sin secretos, cookies, tokens, contraseñas, claves ni configuración sensible).
+      render: shell
+    validations:
+      required: false
