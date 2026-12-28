@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/juanramonvf/miura-panel)](https://github.com/juanramonvf/miura-panel/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-[Versión en español](README.md) · [Releases](https://github.com/juanramonvf/miura-panel/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Roadmap](ROADMAP.md)
+[Versión en español](README.md) · [Releases](https://github.com/juanramonvf/miura-panel/releases) · [Issues](https://github.com/juanramonvf/miura-panel/issues) · [Discussions](https://github.com/juanramonvf/miura-panel/discussions) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Roadmap](ROADMAP.md)
 
 ## What is Miura Panel?
 
@@ -16,6 +16,8 @@ Miura Panel is a lightweight monitoring and optional remote administration dashb
 - **Optional SSH fleet management** with a forced-command receiver and minimal permissions.
 - **No database or message broker**: a systemd timer runs the collector every 60 s, using plain JSON/conf files and locks.
 - **Official help linked from the UI**: guide at <https://miura.srtgateway.ovh/help/> and news at <https://miura.srtgateway.ovh/news/>. The public URL <https://juanramonvf.github.io/miura-panel/> is the update feed page (`Miura Panel update feeds`), linking the stable manifest `updates/stable.json`.
+
+> If Miura Panel is useful to you, a [star on GitHub](https://github.com/juanramonvf/miura-panel) helps more people discover it. To contribute, check the issues labelled [good first issue](https://github.com/juanramonvf/miura-panel/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) or browse the full [issue list](https://github.com/juanramonvf/miura-panel/issues).
 
 ## Security by design and what it does NOT do
 
