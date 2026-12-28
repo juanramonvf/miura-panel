@@ -3,12 +3,20 @@
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import unittest
 from html.parser import HTMLParser
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def require_node():
+    if shutil.which("node") is None:
+        raise unittest.SkipTest(
+            "node no está instalado; se omiten pruebas de JavaScript que requieren node"
+        )
 
 
 def git_file(revision, path):
@@ -51,6 +59,7 @@ def reload_script(html):
 
 
 def run_reload_check(html, served_version):
+    require_node()
     script = reload_script(html)
     harness = r"""
 const vm = require('node:vm');
@@ -82,6 +91,7 @@ vm.runInNewContext(SCRIPT, context);
 
 class FrontendRefreshTests(unittest.TestCase):
     def test_version_indicator_survives_feed_error_and_discloses_unknown_state(self):
+        require_node()
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         start = html.index("async function checkPanelVersion(){")
         end = html.index("\n}", start) + 2
@@ -108,6 +118,7 @@ setImmediate(()=>process.stdout.write(JSON.stringify({hidden:button.hidden,text:
         self.assertIn("No se pudo comprobar", state["text"])
 
     def test_version_indicator_states_manual_control_and_https_auth_guard(self):
+        require_node()
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         start = html.index("async function checkPanelVersion(){")
         end = html.index("\n}", start) + 2
@@ -142,6 +153,7 @@ setImmediate(()=>process.stdout.write(JSON.stringify({hidden:button.hidden,disab
         self.assertTrue(state({"status":"ok","update_available":True,"latest":"1.0.48"},"https:",False)["manualHidden"])
 
     def test_update_start_is_single_flight_and_progress_failure_reports_rollback(self):
+        require_node()
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         launch = html[html.index("async function launchPanelUpdateFromHeader("):html.index("async function detectSepUpdateFailure(){")]
         harness = r"""
@@ -193,6 +205,7 @@ context.detectSepUpdateFailure().then(value=>process.stdout.write(JSON.stringify
         self.assertIn("Instalador: activating", running["progress"][-1][2])
 
     def test_update_reconnect_confirms_version_without_full_reload(self):
+        require_node()
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         script = reload_script(html)
         harness = r"""
@@ -225,6 +238,7 @@ vm.runInNewContext(SCRIPT,context);interval().then(()=>process.stdout.write(JSON
         self.assertIn("X-SEP-CSRF", launch)
 
     def test_manual_check_posts_only_with_authenticated_https_csrf(self):
+        require_node()
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         start = html.index("async function checkPanelUpdateNow(){")
         end = html.index("async function checkPanelVersion(){")
@@ -254,6 +268,7 @@ vm.runInNewContext(SOURCE,context);context.checkPanelUpdateNow().then(()=>proces
         self.assertEqual(posts[0]["csrf"],"csrf-fixture")
 
     def test_update_offer_never_downgrades_installed_semver(self):
+        require_node()
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         start = html.index("async function checkPanelVersion(){")
         end = html.index("\n}", start) + 2
@@ -285,6 +300,7 @@ setImmediate(()=>process.stdout.write(JSON.stringify({hidden:btn.hidden,disabled
             self.assertEqual(not state["hidden"] and not state["disabled"], should_offer, state)
 
     def test_https_session_indicator_uses_readable_admin_status(self):
+        require_node()
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         start = html.index("fetch('admin-status.json?")
         end = html.index("fetch('fleet-role.json?", start)
@@ -326,6 +342,7 @@ setImmediate(() => {
         self.assertIn("const installedAtLoad=", reload_script(html))
 
     def test_historical_version_watcher_characterizes_v1034_v1036_v1037(self):
+        require_node()
         # v1.0.34's baked-in version matches the endpoint, but .36 and .37
         # retained 1.0.35 and reload every time the page is loaded.
         cases = (
@@ -362,6 +379,7 @@ setImmediate(() => {
         self.assertLess(body.index("liveHistory.push(l)"), body.index("if(chartValuesChanged||chartRefreshDue)"))
 
     def test_rendering_same_live_payload_twice_causes_no_second_dom_write(self):
+        require_node()
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         source = re.search(
             r"(function ensureLiveMetricCards\(\)\{.*?\n\})\nasync function loadDockerVersions",

@@ -17,7 +17,7 @@
 - [x] **Fase 1:** checkpoint persistente, build reproducible de `v1.0.52` en `dist/` y demo verificada sin root en prefijo temporal.
   - [x] Checkpoint inicial de `docs/lanzamiento-2026-12-28.md` (previo a los efectos laterales).
   - [x] Verificación de fuentes empaquetables, comprobaciones HTTP públicas, build reproducible, artefactos en `dist/` y prueba demo en ejecución.
-- [ ] **Fase 2:** `requirements`, CI y Dependabot; omisión limpia de tests que requieren `node`; ejecución de la suite de tests.
+- [x] **Fase 2:** `requirements`, CI y Dependabot; omisión limpia de tests que requieren `node`; ejecución de la suite de tests.
 - [ ] **Fase 3:** README ES/EN, `CONTRIBUTING`, `SECURITY`, `CODE_OF_CONDUCT`, `ROADMAP`, plantillas de issues/PR y marca.
 - [ ] **Fase 4:** saneado de `AGENTS.md`/`CONTEXTO.md`, auditoría priorizada, materiales de lanzamiento/difusión y verificación final.
 
@@ -91,4 +91,62 @@ Resultados idénticos en ambas ejecuciones (servidor listo en ~0,2 s):
 
 ## 4. Resultados de fases siguientes
 
-Pendiente (fases 2 a 4).
+### Fase 2 — requirements, CI/Dependabot y ejecución de tests
+
+- **Commits de la fase:**
+  - `9fd3bb06d281c6590aa9474b15d724fe4ad05882` — `ci: streamline PR validation and declare runtime requirement`.
+  - Este commit — `test: skip node-based checks when node is unavailable and record test results` (modifica solo `tests/test_frontend_refresh.py` y este documento).
+- **Cambios de CI/dependencias (commit `9fd3bb0`):**
+  - Nuevo `requirements.txt` con la única dependencia runtime `psutil`; `.github/workflows/validate.yml` instala con `python -m pip install --disable-pip-version-check -r requirements.txt` (resto del archivo intacto).
+  - `.github/workflows/ci.yml` limitado a `push` a `main`, `pull_request` a `main` y `workflow_dispatch`, sin ramas internas ni candidates hardcodeadas.
+  - `.github/workflows/release.yml` sin trigger `pull_request`; se conservan `push` de tags `v*`, `workflow_dispatch` y todos los jobs/permisos/scripts (`publish_pages_only`, `path: workflow-source`, `python3 workflow-source/scripts/release/release_draft.py verify`).
+  - Nuevo `.github/dependabot.yml` con actualizaciones mensuales de `github-actions` (`open-pull-requests-limit: 5`, sin auto-merge).
+  - Validación YAML con `yaml.safe_load` en `ci.yml`, `pages-after-release.yml`, `release.yml`, `validate.yml` y `dependabot.yml`: exit 0. Triggers de `ci.yml` exactos (`push`/`pull_request` a `main` y `workflow_dispatch: None`); `release.yml` sin `pull_request` y con `push` y `workflow_dispatch`. `git diff --check`: exit 0.
+- **Omisión limpia sin `node` (este commit):**
+  - `tests/test_frontend_refresh.py` añade `require_node()` (comprueba `shutil.which("node")` y lanza `unittest.SkipTest("node no está instalado; se omiten pruebas de JavaScript que requieren node")`) en `run_reload_check` y al inicio de los 9 métodos que invocan `node` directamente; los 3 tests estáticos de HTML/extracción que no usan `node` siguen ejecutándose.
+  - `ast.parse`: exit 0. `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v tests.test_frontend_refresh`: `Ran 13 tests in 0.003s`, `OK (skipped=10)`, exit 0 (3 `ok`, 10 `skipped` por falta de `node`, 0 fallos/errores).
+- **Tests focalizados de artefactos `dist/` (sin variables `MIURA_*`):**
+  - `tests.test_release_artifacts.ReleaseArtifactTests.test_sha256_and_legacy_manifest_contract` y `...test_payload_archive_is_complete_safe_and_matches_sources`: `Ran 2 tests in 0.070s`, `OK`, exit 0. Verifican SHA-256 contra el release oficial `v1.0.52`, manifiesto de 3 claves, contrato del actualizador `v1.0.34` real, tamaño <2 MiB y payload de 21 archivos byte a byte contra las fuentes.
+- **Tests focalizados de workflows/release:**
+  - `tests.test_release_draft` + `tests.test_release_workflow_run`: `Ran 14 tests in 0.003s`, `OK`, exit 0.
+  - `tests.test_package_release` (ejecutado junto a los anteriores): `Ran 18 tests`, 1 fallo, exit 1. Único fallo: `test_candidate_version_is_built_and_validated_without_changing_stable_manifest`; `package_release.py --candidate` invoca `test_demo_install` y el instalador candidato aborta en `chmod 2770 .../preferences` con `Operación no permitida` (EPERM por `nosuid`, misma categoría a). Sus otros 3 tests de precondiciones pasan.
+- **Suite completa sin variables `MIURA_*`** (`PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/run_unittest.py --run --start-directory tests --report-file /tmp/miura-fase2-unittest-report.txt`, timeout 1200 s):
+  - Resultado real: `Candidate unittest suite failed: 85 failing test(s); see sanitized traceback below.` y reporte `236 tests, 81 failures, 4 errors, 22 skipped.`; exit 1. El runner oficial devuelve 1 ante cualquier fallo/error (y escribe el reporte saneado). El reporte temporal se borró tras analizarlo.
+  - Clasificación disjunta de las 85 entradas (81 `FAIL` + 4 `ERROR`):
+    - **a) `chmod 2770` / setgid en `nosuid` o `chmod(0o2770)` EPERM: 85.** 83 entradas muestran literalmente `chmod: cambiando los permisos de '.../preferences': Operación no permitida` o `PermissionError: [Errno 1] Operation not permitted` en `prefs.chmod(0o2770)` (setUp de `test_upgrade_state_safety`). Las 2 restantes (`test_demo_mode_survives_published_v1039_upgrade_and_manual_rollback` y `test_failed_published_v1039_upgrade_rolls_back_demo_config_and_web_tree`) capturan la salida del instalador `v1.0.39 --demo`; reproducido aparte con prefijo temporal: exit 1 y `chmod: cambiando los permisos de '.../preferences': Operación no permitida` (`dist/install-spanish-empire-panel-v1.0.39.sh:802`, `chmod 2770 "$PREFS_DIR"`), misma causa `nosuid`/EPERM.
+    - **b) Falta de privilegios root / systemd real no auto-omitida: 0.**
+    - **c) Otras causas ambientales (node, sshd, git, sticky/suid): 0** (los 22 `skipped` incluyen los 10 de `test_frontend_refresh` por falta de `node` y omisiones explícitas de tests que requieren root/systemd; ninguno es fallo).
+    - **d) Fallos ajenos a entorno: 0.** No hay indicios de regresión causada por los cambios de esta fase; no se modificó código de producto.
+  - Limitación ambiental confirmada: usuario no-root uid 994 y `/tmp`/`/srv` montados con `nosuid` (EPERM al fijar bit setgid); `node` ausente. En CI de GitHub (`ubuntu-24.04`/`ubuntu-24.04-arm` sin `nosuid`, con `sudo`, `node` disponible para `test_frontend_refresh` y pasos privilegiados) estos tests se ejecutan; aquí no se pudo validar la suite completa en verde, solo el subconjunto siguiente.
+- **Subconjunto reproducible 100% en verde en este host (exit 0):**
+
+  ```sh
+  PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v \
+    tests.test_admin_setup_root_prefix_guard \
+    tests.test_legacy_feed_defaults \
+    tests.test_miura_uninstall \
+    tests.test_network_access \
+    tests.test_release_draft \
+    tests.test_release_preflight \
+    tests.test_release_workflow_run \
+    tests.test_service_entrypoints \
+    tests.test_update_fixture \
+    tests.test_v1050_regressions \
+    tests.test_verify_published_release \
+    tests.test_web_service_permissions \
+    tests.test_release_artifacts.ReleaseArtifactTests.test_sha256_and_legacy_manifest_contract \
+    tests.test_release_artifacts.ReleaseArtifactTests.test_payload_archive_is_complete_safe_and_matches_sources \
+    tests.test_package_release.PackageReleasePreconditionTests.test_candidate_must_be_newer_than_stable_and_output_outside_checkout \
+    tests.test_package_release.PackageReleasePreconditionTests.test_nonempty_output_directory_is_rejected_without_changes \
+    tests.test_package_release.PackageReleasePreconditionTests.test_version_mismatch_fails_before_creating_output_directory
+  ```
+
+  Resultado: `Ran 96 tests in 0.291s`, `OK (skipped=8)`, exit 0. Los 8 `skipped` son tests de `test_web_service_permissions` que se auto-omiten por requerir UID 0/`setpriv`; el resto pasa. No se modificaron fuentes empaquetables ni módulos de producto.
+
+### Fase 3 — Pendiente
+
+Pendiente (documentación pública, plantillas y marca).
+
+### Fase 4 — Pendiente
+
+Pendiente (saneado de guías, auditoría y materiales de lanzamiento).
