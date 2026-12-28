@@ -1,6 +1,20 @@
 # Changelog
 
-> Las versiones anteriores a v1.0.48 están documentadas en las notas de versión `RELEASE_NOTES_v1.0.35.md` … `RELEASE_NOTES_v1.0.47.md`.
+Las versiones anteriores a v1.0.48 están documentadas en sus notas de versión:
+
+- [v1.0.47](RELEASE_NOTES_v1.0.47.md) (candidate): descubrimiento de redes LAN, WireGuard y ZeroTier en el asistente
+- [v1.0.46](RELEASE_NOTES_v1.0.46.md): asistente de acceso en la instalación limpia `--normal`
+- [v1.0.45](RELEASE_NOTES_v1.0.45.md): acceso HTTP desde la LAN limitado por `DASHBOARD_ALLOWED_NETWORKS`
+- [v1.0.44](RELEASE_NOTES_v1.0.44.md): normalización de la unidad local-update heredada y del backup/rollback
+- [v1.0.43](RELEASE_NOTES_v1.0.43.md): desinstalador oficial con manifiesto SHA-256
+- [v1.0.42](RELEASE_NOTES_v1.0.42.md): GitHub Pages como feed de actualizaciones por defecto
+- [v1.0.41](RELEASE_NOTES_v1.0.41.md): no se ofrecen versiones inferiores o iguales a la instalada
+- [v1.0.40](RELEASE_NOTES_v1.0.40.md): migración de `sep-admin` y de las unidades systemd heredadas
+- [v1.0.39](RELEASE_NOTES_v1.0.39.md): administración HTTPS inicial
+- [v1.0.38](RELEASE_NOTES_v1.0.38.md) (candidata): actualización de métricas y gráficos, y permisos de lectura de los servicios
+- [v1.0.37](RELEASE_NOTES_v1.0.37.md) (candidata): permisos de `server-dashboard-live.py` y grupo dedicado para las preferencias
+- [v1.0.36](RELEASE_NOTES_v1.0.36.md) (candidata): actualización con el alias heredado `miura-panel-admin-setup`
+- [v1.0.35](RELEASE_NOTES_v1.0.35.md) (candidata): instalador autocontenido y copias de seguridad con rollback
 
 ## v1.0.52
 
