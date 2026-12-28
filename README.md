@@ -218,6 +218,7 @@ Para probar cambios de código, construye un paquete propio y exporta `MIURA_INS
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Normas de convivencia del proyecto. |
 | [CHANGELOG.md](CHANGELOG.md) | Cambios por versión. |
 | [RELEASE_NOTES_v1.0.52.md](RELEASE_NOTES_v1.0.52.md) | Notas de la release actual. |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Solución de problemas frecuentes. |
 | [docs/release-migration.md](docs/release-migration.md) | Contrato de actualización y migración de releases. |
 | [docs/development/v1.0.52-docker-robustness.md](docs/development/v1.0.52-docker-robustness.md) | Diseño y limitaciones Docker de v1.0.52. |
 | [docs/development/v1.0.51-unit-state-rollback.md](docs/development/v1.0.51-unit-state-rollback.md) | Estado de unidades y rollback en v1.0.51. |

@@ -216,6 +216,7 @@ When testing code changes, build your own package and export `MIURA_INSTALLER_PA
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Project community standards. |
 | [CHANGELOG.md](CHANGELOG.md) | Changes by version. |
 | [RELEASE_NOTES_v1.0.52.md](RELEASE_NOTES_v1.0.52.md) | Current release notes. |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Troubleshooting common problems (Spanish). |
 | [docs/release-migration.md](docs/release-migration.md) | Update and release migration contract. |
 | [docs/development/v1.0.52-docker-robustness.md](docs/development/v1.0.52-docker-robustness.md) | v1.0.52 Docker design and limitations. |
 | [docs/development/v1.0.51-unit-state-rollback.md](docs/development/v1.0.51-unit-state-rollback.md) | Unit state and rollback in v1.0.51. |
