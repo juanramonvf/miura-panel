@@ -55,7 +55,7 @@ Development:
 
 ## Quick install (v1.0.53)
 
-Self-contained installer prepared for `v1.0.53` (`1845149` bytes, < 2 MiB; SHA-256 `1c303e7478b8af3e68de9b73bd24f055da97bf9a747bfc97d000579226681df6`; corresponds to the local reproducible `v1.0.53` build):
+Self-contained installer prepared for `v1.0.53` (`1845805` bytes, < 2 MiB; SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`; corresponds to the corrected local reproducible `v1.0.53` build):
 
 ```sh
 curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.53/install-spanish-empire-panel-v1.0.53.sh

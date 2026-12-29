@@ -11,6 +11,7 @@ import re
 import shutil
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -31,45 +32,119 @@ def _load_module(name: str, path: Path):
     return module
 
 
+def _populate_prefix(prefix: Path) -> dict[str, Path]:
+    """Reproduce la disposición real del instalador bajo un prefijo temporal.
+
+    El instalador copia live.py, admin-web.py y admin-fleet.py a
+    /var/www/server-dashboard, pero NO update.py; el actualizador solo existe
+    como alias sin extensión en /usr/local/sbin (miura-panel-update y
+    spanish-empire-panel-update) y como server-dashboard-admin.py en sbin.
+    """
+    web = prefix / "var/www/server-dashboard"
+    state = prefix / "var/lib/spanish-empire-panel-admin"
+    etc_admin = prefix / "etc/spanish-empire-panel"
+    sbin = prefix / "usr/local/sbin"
+    web.mkdir(parents=True, exist_ok=True)
+    sbin.mkdir(parents=True, exist_ok=True)
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    etc_admin.mkdir(parents=True, exist_ok=True)
+    for name in ("live.py", "admin-fleet.py", "admin-web.py", "version.json"):
+        shutil.copy2(ROOT / name, web / name)
+    shutil.copy2(ROOT / "update.py", sbin / "miura-panel-update")
+    shutil.copy2(ROOT / "update.py", sbin / "spanish-empire-panel-update")
+    shutil.copy2(ROOT / "admin-web.py", sbin / "server-dashboard-admin.py")
+    (etc_admin / "admin.json").write_text(json.dumps({
+        "username": "admin@example.test",
+        "hash": "00" * 32,
+        "salt": "00" * 16,
+        "port": 18767,
+        "domain": "127.0.0.1",
+    }), encoding="utf-8")
+    (prefix / "etc/server-dashboard.conf").write_text(
+        "DASHBOARD_MODE=normal\n"
+        "DASHBOARD_PORT=8766\n"
+        "DASHBOARD_HTTP_BIND_IP=127.0.0.1\n"
+        "DASHBOARD_ADMIN_BIND_IP=127.0.0.1\n"
+        "DASHBOARD_ALLOWED_NETWORKS=127.0.0.0/8\n"
+        "DASHBOARD_UPDATE_MANIFEST=https://example.invalid/stable.json\n",
+        encoding="utf-8",
+    )
+    return {"prefix": prefix, "web": web, "sbin": sbin, "state": state}
+
+
+@contextmanager
+def _load_admin_web_from(prefix: Path, entrypoint: Path):
+    before_path = list(sys.path)
+    try:
+        with patch.dict(os.environ, {"MIURA_ROOT_PREFIX": str(prefix)}):
+            module = _load_module(
+                f"miura_admin_web_v1053_{next(_MODULE_COUNTER)}",
+                entrypoint,
+            )
+        yield module
+    finally:
+        sys.path[:] = before_path
+
+
 @contextmanager
 def _admin_web_prefix():
-    """Carga admin-web.py aislado con MIURA_ROOT_PREFIX temporal."""
+    """Carga admin-web.py aislado desde el árbol web con layout realista."""
     with tempfile.TemporaryDirectory(prefix="miura-admin-v1053-") as temp:
         prefix = Path(temp)
-        web = prefix / "var/www/server-dashboard"
-        state = prefix / "var/lib/spanish-empire-panel-admin"
-        etc_admin = prefix / "etc/spanish-empire-panel"
-        web.mkdir(parents=True, exist_ok=True)
-        state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        etc_admin.mkdir(parents=True, exist_ok=True)
-        for name in ("live.py", "admin-fleet.py", "update.py", "version.json"):
-            shutil.copy2(ROOT / name, web / name)
-        (etc_admin / "admin.json").write_text(json.dumps({
-            "username": "admin@example.test",
-            "hash": "00" * 32,
-            "salt": "00" * 16,
-            "port": 18767,
-            "domain": "127.0.0.1",
-        }), encoding="utf-8")
-        (prefix / "etc/server-dashboard.conf").write_text(
-            "DASHBOARD_MODE=normal\n"
-            "DASHBOARD_PORT=8766\n"
-            "DASHBOARD_HTTP_BIND_IP=127.0.0.1\n"
-            "DASHBOARD_ADMIN_BIND_IP=127.0.0.1\n"
-            "DASHBOARD_ALLOWED_NETWORKS=127.0.0.0/8\n"
-            "DASHBOARD_UPDATE_MANIFEST=https://example.invalid/stable.json\n",
-            encoding="utf-8",
-        )
-        before_path = list(sys.path)
-        try:
-            with patch.dict(os.environ, {"MIURA_ROOT_PREFIX": str(prefix)}):
-                module = _load_module(
-                    f"miura_admin_web_v1053_{next(_MODULE_COUNTER)}",
-                    ROOT / "admin-web.py",
-                )
+        layout = _populate_prefix(prefix)
+        with _load_admin_web_from(prefix, layout["web"] / "admin-web.py") as module:
             yield module
-        finally:
-            sys.path[:] = before_path
+
+
+def _headers_for(module, token, csrf, *, include_cookie=True, send_csrf=True,
+                 csrf_value=None, origin=None):
+    base = f"https://127.0.0.1:{module.PORT}"
+    headers = {
+        "Host": f"127.0.0.1:{module.PORT}",
+        "Origin": base if origin is None else origin,
+        "Content-Type": "application/json",
+        "Sec-Fetch-Site": "same-origin",
+    }
+    if include_cookie:
+        headers["Cookie"] = f"sep_adm={token}"
+    if send_csrf:
+        headers["X-SEP-CSRF"] = csrf if csrf_value is None else csrf_value
+    return headers
+
+
+def _post_to(module, token, csrf, action, payload=None, **kwargs):
+    raw = json.dumps(payload if payload is not None else {}).encode("utf-8")
+    headers = _headers_for(module, token, csrf, **kwargs)
+    headers["Content-Length"] = str(len(raw))
+    handler = module.Handler.__new__(module.Handler)
+    handler.path = "/api/admin/" + action
+    handler.headers = headers
+    handler.rfile = io.BytesIO(raw)
+    handler.wfile = io.BytesIO()
+    handler.client_address = ("127.0.0.1", 50000)
+    captured = []
+    handler.send_json = lambda code, obj: captured.append((code, obj))
+    handler.do_POST()
+    return captured
+
+
+def _get_from(module, token, csrf, path, *, include_cookie=True):
+    handler = module.Handler.__new__(module.Handler)
+    handler.path = path
+    handler.headers = _headers_for(
+        module, token, csrf, include_cookie=include_cookie, send_csrf=False)
+    handler.rfile = io.BytesIO()
+    handler.wfile = io.BytesIO()
+    handler.client_address = ("127.0.0.1", 50000)
+    captured = []
+    handler.send_json = lambda code, obj: captured.append((code, obj))
+    handler.do_GET()
+    return captured
+
+
+def _add_session(module, token="test-token", csrf="test-csrf"):
+    with module.lock:
+        module.sessions[token] = {"csrf": csrf, "until": time.time() + 3600}
 
 
 class AdminWebActionsTests(unittest.TestCase):
@@ -420,6 +495,195 @@ class AdminUiV1053Tests(unittest.TestCase):
             checker.index("now.status==='error'"),
             checker.index("Miura Panel está al día."),
         )
+
+
+class AdminWebUpdaterLoadingTests(unittest.TestCase):
+    """Regresiones del layout real: update.py no existe en el árbol web."""
+
+    def test_updater_loads_from_usr_local_sbin_aliases_when_missing_from_web(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="miura-admin-v1053-") as temp:
+            prefix = Path(temp)
+            layout = _populate_prefix(prefix)
+            web, sbin = layout["web"], layout["sbin"]
+            self.assertFalse((web / "update.py").exists())
+            alias = sbin / "miura-panel-update"
+            self.assertTrue(alias.is_file())
+            self.assertIn("def check():", alias.read_text(encoding="utf-8"))
+            with _load_admin_web_from(prefix, web / "admin-web.py") as module:
+                self.assertTrue(Path(module.__file__).resolve().is_relative_to(prefix))
+                updater_file = Path(module.updater.__file__).resolve()
+                self.assertTrue(updater_file.is_relative_to(sbin))
+                self.assertIn(updater_file.name, ("miura-panel-update", "spanish-empire-panel-update"))
+                self.assertFalse(updater_file.is_relative_to(ROOT))
+                self.assertEqual(module.updater.CONFIG, module.CONFIG)
+                self.assertEqual(module.updater.WEB, module.WEB)
+                self.assertEqual(module.WEB, web)
+
+    def test_updater_loads_when_launching_from_sbin_entrypoint_like_bootstrap_tests(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="miura-admin-v1053-") as temp:
+            prefix = Path(temp)
+            layout = _populate_prefix(prefix)
+            web, sbin = layout["web"], layout["sbin"]
+            base_at = int(time.time()) + 100
+            (web / "panel-update.json").write_text(json.dumps({
+                "current": "1.0.52",
+                "latest": "1.0.53",
+                "status": "ok",
+                "update_available": False,
+                "checked_at": base_at,
+            }), encoding="utf-8")
+            with _load_admin_web_from(prefix, sbin / "server-dashboard-admin.py") as module:
+                self.assertEqual(module.WEB, web)
+                self.assertEqual(module.updater.WEB, web)
+                self.assertTrue(Path(module.updater.__file__).resolve().is_relative_to(sbin))
+                _add_session(module)
+                with patch.object(
+                        module.updater, "fetch_manifest",
+                        return_value=("1.0.54", "https://example.invalid/install.sh", "b" * 64)), \
+                        patch.object(module.subprocess, "run",
+                                     side_effect=AssertionError("no subprocess allowed")):
+                    responses = _post_to(module, "test-token", "test-csrf", "update-check")
+                    self.assertEqual(len(responses), 1)
+                    code, body = responses[0]
+                    self.assertEqual(code, 200)
+                    self.assertIs(body["ok"], True)
+                    self.assertEqual(body["status"], "ok")
+                    self.assertEqual(body["latest"], "1.0.54")
+                    got = _get_from(module, "test-token", "test-csrf", "/panel-update.json")
+                    self.assertEqual(got[0][0], 200)
+                    self.assertEqual(got[0][1]["latest"], "1.0.54")
+                    self.assertGreater(got[0][1]["checked_at"], base_at)
+
+    def test_fresh_python_process_imports_staged_service_and_runs_update_check(self) -> None:
+        script = (
+            "import importlib.util, json, sys\n"
+            "from importlib.machinery import SourceFileLoader\n"
+            "from pathlib import Path\n"
+            "path = sys.argv[1]\n"
+            "loader = SourceFileLoader('sep_admin_subprocess_test', path)\n"
+            "spec = importlib.util.spec_from_loader('sep_admin_subprocess_test', loader)\n"
+            "module = importlib.util.module_from_spec(spec)\n"
+            "loader.exec_module(module)\n"
+            "updater_file = Path(module.updater.__file__).resolve()\n"
+            "assert updater_file.is_relative_to(Path(module.ROOT_PREFIX)), str(updater_file)\n"
+            "module.updater.fetch_manifest = lambda: ("
+            "'1.0.54', 'https://example.invalid/install.sh', 'c' * 64)\n"
+            "st = module.run_update_check()\n"
+            "print(json.dumps({'status': st.get('status'), 'latest': st.get('latest'),"
+            " 'web_update_py_exists': (module.WEB / 'update.py').is_file()}))\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="miura-admin-v1053-") as temp:
+            prefix = Path(temp)
+            layout = _populate_prefix(prefix)
+            entrypoint = layout["sbin"] / "server-dashboard-admin.py"
+            result = subprocess.run(
+                [sys.executable, "-B", "-c", script, str(entrypoint)],
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "MIURA_ROOT_PREFIX": str(prefix),
+                },
+                capture_output=True, text=True, timeout=20, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            doc = json.loads(result.stdout.strip().splitlines()[-1])
+            self.assertEqual(doc["status"], "ok")
+            self.assertEqual(doc["latest"], "1.0.54")
+            self.assertIs(doc["web_update_py_exists"], False)
+
+    def test_fallback_to_second_alias_and_repo_or_file_next_to_script(self) -> None:
+        # Caso A1: enlace simbólico relativo legacy miura-panel-update -> spanish-empire-panel-update.
+        with tempfile.TemporaryDirectory(prefix="miura-admin-v1053-") as temp:
+            prefix = Path(temp)
+            layout = _populate_prefix(prefix)
+            web, sbin = layout["web"], layout["sbin"]
+            alias = sbin / "miura-panel-update"
+            alias.unlink()
+            alias.symlink_to("spanish-empire-panel-update")
+            with _load_admin_web_from(prefix, web / "admin-web.py") as module:
+                updater_file = Path(module.updater.__file__).resolve()
+                self.assertEqual(updater_file, (sbin / "spanish-empire-panel-update").resolve())
+                self.assertTrue(updater_file.is_relative_to(prefix))
+                with patch.object(
+                        module.updater, "fetch_manifest",
+                        return_value=("1.0.54", "https://example.invalid/install.sh", "d" * 64)):
+                    status = module.run_update_check()
+                self.assertEqual(status["status"], "ok")
+                self.assertEqual(status["latest"], "1.0.54")
+
+        # Caso A2: solo existe el alias spanish-empire-panel-update regular.
+        with tempfile.TemporaryDirectory(prefix="miura-admin-v1053-") as temp:
+            prefix = Path(temp)
+            layout = _populate_prefix(prefix)
+            web, sbin = layout["web"], layout["sbin"]
+            (sbin / "miura-panel-update").unlink()
+            with _load_admin_web_from(prefix, web / "admin-web.py") as module:
+                updater_file = Path(module.updater.__file__).resolve()
+                self.assertEqual(updater_file, (sbin / "spanish-empire-panel-update").resolve())
+                with patch.object(
+                        module.updater, "fetch_manifest",
+                        return_value=("1.0.54", "https://example.invalid/install.sh", "e" * 64)):
+                    status = module.run_update_check()
+                self.assertEqual(status["status"], "ok")
+
+        # Caso B: update.py junto a admin-web.py fuera del árbol web (ejecución desde repo).
+        with tempfile.TemporaryDirectory(prefix="miura-admin-v1053-") as temp:
+            prefix = Path(temp)
+            layout = _populate_prefix(prefix)
+            script_dir = prefix / "opt/custom-app"
+            script_dir.mkdir(parents=True)
+            shutil.copy2(ROOT / "admin-web.py", script_dir / "admin-web.py")
+            shutil.copy2(ROOT / "update.py", script_dir / "update.py")
+            with _load_admin_web_from(prefix, script_dir / "admin-web.py") as module:
+                updater_file = Path(module.updater.__file__).resolve()
+                self.assertEqual(updater_file, (script_dir / "update.py").resolve())
+                self.assertFalse(updater_file.is_relative_to(layout["sbin"]))
+
+    def test_prefix_confinement_and_clear_error_when_updater_missing(self) -> None:
+        # Confinamiento: symlinks en sbin apuntando fuera del prefijo no se cargan.
+        with tempfile.TemporaryDirectory(prefix="miura-admin-v1053-") as temp:
+            prefix = Path(temp)
+            layout = _populate_prefix(prefix)
+            web, sbin = layout["web"], layout["sbin"]
+            for name in ("miura-panel-update", "spanish-empire-panel-update"):
+                target = sbin / name
+                target.unlink()
+                target.symlink_to(ROOT / "update.py")
+            before_path = list(sys.path)
+            with self.assertRaises(RuntimeError) as ctx:
+                with _load_admin_web_from(prefix, web / "admin-web.py"):
+                    self.fail("no debe cargar un actualizador fuera del prefijo")
+            self.assertEqual(sys.path, before_path)
+            message = str(ctx.exception)
+            self.assertIn("actualizador", message)
+            self.assertIn("fuera del prefijo", message)
+            self.assertNotIn("AttributeError", message)
+
+        # Ausencia total: sin update.py en web, junto al script ni alias válidos.
+        with tempfile.TemporaryDirectory(prefix="miura-admin-v1053-") as temp:
+            prefix = Path(temp)
+            layout = _populate_prefix(prefix)
+            web, sbin = layout["web"], layout["sbin"]
+            for name in ("miura-panel-update", "spanish-empire-panel-update"):
+                (sbin / name).unlink()
+            before_path = list(sys.path)
+            with self.assertRaises(RuntimeError) as ctx:
+                with _load_admin_web_from(prefix, web / "admin-web.py"):
+                    self.fail("no debe cargar sin actualizador disponible")
+            self.assertEqual(sys.path, before_path)
+            message = str(ctx.exception)
+            self.assertIn("actualizador", message)
+            self.assertIn("/usr/local/sbin", message)
+            self.assertNotIn("AttributeError", message)
+
+    def test_installer_stages_web_tree_without_update_py_and_installs_sbin_aliases(self) -> None:
+        installer = (ROOT / "install-spanish-empire-panel.sh").read_text(encoding="utf-8")
+        self.assertIn(
+            "FILES=(index.html admin.html admin-login.html admin-reset.html sep-logo.png version.json)",
+            installer,
+        )
+        self.assertIn("for file in live.py collect.py admin-web.py admin-fleet.py; do", installer)
+        self.assertIn("[update.py]=miura-panel-update", installer)
+        self.assertIn('"$SCRIPT_DIR/update.py" "$BIN/spanish-empire-panel-update"', installer)
 
 
 if __name__ == "__main__":

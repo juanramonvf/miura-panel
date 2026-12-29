@@ -73,7 +73,7 @@ Guía operativa para agentes y colaboradores que trabajen en este repositorio. L
 | `admin-update-trigger.py` | Helper de trigger con `SO_PEERCRED` y opcode fijo `START\n`. |
 | `version.json` | Fuente de verdad de la versión (`{"version": "X.Y.Z"}`). |
 | `index.html`, `admin.html`, `admin-login.html`, `admin-reset.html`, `sep-logo.png` | Frontend estático sin build. |
-| `tests/` | 29 `test_*.py` (252 métodos `test_` en conteo estático) y `tests/integration/systemd_tls_ssh.py`. |
+| `tests/` | 29 `test_*.py` (258 métodos `test_` en conteo estático) y `tests/integration/systemd_tls_ssh.py`. |
 | `scripts/ci/run_unittest.py` | Runner de tests con reporte sanitizado/redacción de secretos. |
 | `scripts/release/` | `package_release.py`, `preflight_github_release.py`, `release_draft.py`, `validate_release_workflow_run.py`, `verify_published_release.py`, `build_pages_manifest.py`. |
 | `.github/` | Workflows (`validate.yml`, `ci.yml`, `release.yml`, `pages-after-release.yml`), `dependabot.yml`, `ISSUE_TEMPLATE/` (`bug_report.yml`, `feature_request.yml`, `config.yml`) y `pull_request_template.md`. |

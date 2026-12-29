@@ -46,9 +46,60 @@ live.ADMIN_MODE=True
 fleet_spec=importlib.util.spec_from_file_location('sep_admin_fleet',str(WEB/'admin-fleet.py'))
 fleet=importlib.util.module_from_spec(fleet_spec)
 fleet_spec.loader.exec_module(fleet)
-updater_spec=importlib.util.spec_from_file_location('sep_updater',str(WEB/'update.py'))
-updater=importlib.util.module_from_spec(updater_spec)
-updater_spec.loader.exec_module(updater)
+def _load_updater_module():
+    """Carga update.py desde candidatos fijos y confinados al prefijo de prueba.
+
+    En instalación real update.py solo existe como alias sin extensión en
+    /usr/local/sbin (miura-panel-update y spanish-empire-panel-update); se usa
+    SourceFileLoader porque spec_from_file_location no reconoce ficheros sin .py.
+    """
+    from importlib.machinery import SourceFileLoader
+    candidates=[
+        Path(__file__).resolve().parent/'update.py',
+        rooted('/usr/local/sbin/miura-panel-update'),
+        rooted('/usr/local/sbin/spanish-empire-panel-update'),
+        WEB/'update.py',
+    ]
+    errors=[]
+    seen_candidates=set()
+    seen_resolved=set()
+    for path in candidates:
+        key=str(path)
+        if key in seen_candidates: continue
+        seen_candidates.add(key)
+        try:
+            resolved=path.resolve()
+        except OSError as exc:
+            errors.append(f'{path}: {exc}')
+            continue
+        if ROOT_PREFIX is not None and not resolved.is_relative_to(ROOT_PREFIX):
+            errors.append(f'{resolved}: fuera del prefijo MIURA_ROOT_PREFIX')
+            continue
+        if not resolved.is_file():
+            continue
+        if str(resolved) in seen_resolved:
+            continue
+        seen_resolved.add(str(resolved))
+        loader=SourceFileLoader('sep_updater',str(resolved))
+        spec=importlib.util.spec_from_loader('sep_updater',loader)
+        if spec is None:
+            errors.append(f'{resolved}: no se pudo crear el spec de carga')
+            continue
+        module=importlib.util.module_from_spec(spec)
+        try:
+            loader.exec_module(module)
+        except OSError as exc:
+            errors.append(f'{resolved}: {exc}')
+            continue
+        return module
+    raise RuntimeError(
+        'No se encontró el actualizador local en /usr/local/sbin '
+        '(miura-panel-update o spanish-empire-panel-update) ni junto a admin-web.py'
+        + (': ' + '; '.join(errors) if errors else '')
+    )
+
+
+updater=_load_updater_module()
 
 CONF=rooted('/etc/spanish-empire-panel/admin.json')
 CONFIG=rooted('/etc/server-dashboard.conf')

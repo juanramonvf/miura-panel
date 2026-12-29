@@ -57,7 +57,7 @@ Desarrollo:
 
 ## Instalación rápida (v1.0.53)
 
-Instalador autocontenido preparado para `v1.0.53` (`1845149` bytes, < 2 MiB; SHA-256 `1c303e7478b8af3e68de9b73bd24f055da97bf9a747bfc97d000579226681df6`; corresponde a la build reproducible local de `v1.0.53`):
+Instalador autocontenido preparado para `v1.0.53` (`1845805` bytes, < 2 MiB; SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`; corresponde a la build reproducible local de `v1.0.53` corregida):
 
 ```sh
 curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.53/install-spanish-empire-panel-v1.0.53.sh
