@@ -293,7 +293,7 @@ class AdminWebActionsTests(unittest.TestCase):
             "update_available": False,
             "checked_at": base_at,
         }), encoding="utf-8")
-        latest = "1.0.55"
+        latest = "1.0.56"
         with patch.object(self.module.updater, "fetch_manifest",
                           return_value=(latest, "https://example.invalid/install.sh", "a" * 64)), \
                 patch.object(self.module.subprocess, "run",

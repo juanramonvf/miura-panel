@@ -34,7 +34,7 @@ Miura Panel is a lightweight monitoring and optional remote administration dashb
 - **Local update from the web UI** ("Update this panel only"): same-origin, session and CSRF; the backend uses Unix socket `/run/server-dashboard-admin-update/trigger.sock` (group `sep-admin`, mode `0660`, `Accept=yes`, `MaxConnections=1`). `admin-update-trigger.py` validates `SO_PEERCRED` (`sep-admin` UID), reads exactly `START\n` and only starts `server-dashboard-admin-local-update.service`. No sudo, keeping `NoNewPrivileges` and empty capabilities.
 - **Deliberate limits**: Miura does **not** touch firewall (`nftables`/`ufw`/`iptables`), DNS, router or VPN configuration. A `--normal` install never downloads packages (`python3-psutil` and `openssl` must already be present).
 - **Conservative uninstaller**: uses the ownership manifest `/var/lib/server-dashboard/miura-owned.json` and only removes regular files whose hash, owner and mode match.
-- **Immutable releases**: GitHub Releases with SHA-256 and non-descending Pages manifests at <https://juanramonvf.github.io/miura-panel/updates/stable.json> (update feed serving the latest published release, currently `v1.0.54`).
+- **Immutable releases**: GitHub Releases with SHA-256 and non-descending Pages manifests at <https://juanramonvf.github.io/miura-panel/updates/stable.json> (update feed serving the latest published release, currently `v1.0.55`).
 - **Test TLS fixture disabled by default**: only with `DASHBOARD_TEST_UPDATE_FIXTURE_DIR=/var/lib/server-dashboard/test-update-fixture`, bind exactly `127.0.0.1` and root-owned files does admin HTTPS (`127.0.0.1:8767`) serve fixed feed/installer/slow-redirect routes. The updater accepts a local test CA only under that exact configuration; normal mode requires HTTPS with a system CA and rejects arbitrary URLs and redirects outside the approved origin.
 
 ### HTTPS session and configured lifetime
@@ -61,18 +61,18 @@ Development:
 - `bash`, `sha256sum`, `systemd-analyze` for packaging.
 - `node` optional for the JavaScript checks in `tests/test_frontend_refresh.py` (they are skipped cleanly when missing).
 
-## Quick install (v1.0.54)
+## Quick install (v1.0.55)
 
-Self-contained `v1.0.54` installer prepared in this local branch (`1846928` bytes, < 2 MiB; SHA-256 `5497fa4c20a9116e32999884aba61432d0cac3239936a4527628e83f604f8677`):
+Self-contained `v1.0.55` installer (`1854330` bytes, < 2 MiB; SHA-256 `4403fa0e28bb916c9db6fb78475908edc160347cfeec9aaf590c27a0d258ca00`):
 
 ```sh
-curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.54/install-spanish-empire-panel-v1.0.54.sh
-curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.54/install-spanish-empire-panel-v1.0.54.sh.sha256
-sha256sum -c install-spanish-empire-panel-v1.0.54.sh.sha256
-sudo bash install-spanish-empire-panel-v1.0.54.sh --normal
+curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.55/install-spanish-empire-panel-v1.0.55.sh
+curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.55/install-spanish-empire-panel-v1.0.55.sh.sha256
+sha256sum -c install-spanish-empire-panel-v1.0.55.sh.sha256
+sudo bash install-spanish-empire-panel-v1.0.55.sh --normal
 ```
 
-> **Version status:** the latest published release is **`v1.0.54`** (`version.json` stays at `1.0.54` and `dist/` keeps the 4 `v1.0.54` artifacts unchanged in this PR). The web batch backend `check`/`update-all` described in the fleet section is in the issue #35 branch/PR, pending ADR review, CI and merge; it is not part of published `v1.0.54`. In published `v1.0.54` those buttons remain disabled and the backend returns HTTP 400.
+> **Version status:** `v1.0.55` is the published immutable release including the issue #35 web batch backend `check`/`update-all` described in the fleet section.
 
 On a new interactive TTY install, `--normal` offers a first-run wizard: it starts from loopback and lets you explicitly choose LAN candidates, WireGuard (`wg*`), ZeroTier (`zt*`) and individual Tailscale peers (`/32`, via `tailscale status --json`); it never offers the whole CGNAT range or Docker/virtual interfaces, and manual CIDR entry is available as a fallback. Optionally it configures HTTPS (local self-signed certificate, existing PEM or Let's Encrypt), creates the admin account and validates the endpoint before enabling `server-dashboard-admin.service`; it prints the exact URLs at the end. Without a TTY (or if skipped), the installer asks for no credentials and does not enable HTTPS; administration can be configured later with `sudo miura-panel-admin-setup` (local recovery: `--recover`).
 
@@ -106,10 +106,10 @@ rm -rf -- "$DEMO_ROOT"
 
 ### Path B: isolated installer with `MIURA_ROOT_PREFIX`
 
-The artifact `dist/install-spanish-empire-panel-v1.0.54.sh` is versioned in the repository:
+The artifact `dist/install-spanish-empire-panel-v1.0.55.sh` is versioned in the repository:
 
 ```sh
-MIURA_ROOT_PREFIX=/tmp/miura-test-root bash dist/install-spanish-empire-panel-v1.0.54.sh --normal
+MIURA_ROOT_PREFIX=/tmp/miura-test-root bash dist/install-spanish-empire-panel-v1.0.55.sh --normal
 # or --demo
 ```
 
@@ -121,7 +121,7 @@ In this mode the installer uses `systemctl --root` only to prepare boot links un
 - Check without applying: `miura-panel-update --check` (prints update state JSON; it only writes state to disk when run as root: `sudo miura-panel-update --check`). `--fleet-apply` is internal for fleet/update units; with no arguments it applies after confirmation.
 - Updates preserve `/etc/server-dashboard.conf`, certificates, credentials (hash/salt), networks and unit state; they do not rerun the wizard or ask for credentials.
 - Contract: HTTPS JSON manifest (max 64 KiB, `MAX_MANIFEST = 65536`, keys `version`, `installer`, `sha256`) plus SHA-256 and `bash -n` verification before running the installer. Credentials in URLs and redirects outside the approved origin are rejected.
-- **Size limit**: current `update.py` accepts up to 8 MiB (`MAX_INSTALLER`), but release policy (`package_release.py`, `MAX_LEGACY_INSTALLER`) requires installers ≤ 2 MiB to stay compatible with panels still on updater v1.0.34 (whose actual limit was 2 MiB). See [docs/release-migration.md](docs/release-migration.md), [RELEASE_NOTES_v1.0.54.md](RELEASE_NOTES_v1.0.54.md) and [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md).
+- **Size limit**: current `update.py` accepts up to 8 MiB (`MAX_INSTALLER`), but release policy (`package_release.py`, `MAX_LEGACY_INSTALLER`) requires installers ≤ 2 MiB to stay compatible with panels still on updater v1.0.34 (whose actual limit was 2 MiB). See [docs/release-migration.md](docs/release-migration.md), [RELEASE_NOTES_v1.0.55.md](RELEASE_NOTES_v1.0.55.md), [RELEASE_NOTES_v1.0.54.md](RELEASE_NOTES_v1.0.54.md) and [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md).
 
 ## Uninstalling
 
@@ -169,13 +169,13 @@ Documented limitations (`docs/development/v1.0.52-docker-robustness.md`): defaul
 
 ## SSH fleet and web actions
 
-The latest published release is **`v1.0.54`**. In that release the "Check all" and "Update all" buttons remain disabled and the backend rejects `check`, `update-all` and `primary` with HTTP 400. **The web batch backend described below is implemented in the issue #35 branch/PR and is pending ADR review, CI and merge; it is not yet published in `v1.0.54`.**
+The latest published release is **`v1.0.55`**, which includes the web batch backend described below (`check` and `update-all` through the fixed socket and narrow root helper). Role switching `primary`/`secondary` remains console-only and the backend rejects `primary` with HTTP 400.
 
 In HTTPS administration, target/key management and SSH host-key fingerprint scanning and remote Docker (`docker-remote` with an operation allowlist and confirmation) remain available as before and stay bound to the targets in `sep-admin` state:
 
 - **"Update this panel only" (`update-local`)**: works with an HTTPS session, CSRF and same-origin through the fixed Unix socket validated with `SO_PEERCRED` (no `sudo`).
 - **Header `↻` check button (`update-check`)**: works from the web UI without `sudo` or `systemctl`; it runs the official updater's bounded HTTPS check (`update.py` `check()`) in process and serves the updated status through `GET /panel-update.json` to both session and HTTPS guest according to the existing public allowlist. The result is stored with mode `0600` inside the `sep-admin` `StateDirectory`.
-- **"Check all" and "Update all" (issue #35 branch/PR, not yet published)**: they act on the **web list of authorised hosts on this page** (`sep-admin` state, `targets.json`), not on the CLI's personal list. They use a fixed local Unix socket (`/run/server-dashboard-admin-fleet-trigger/trigger.sock`, `0660 root:sep-admin`) and a narrow root helper (`admin-fleet-trigger.py`) that validates `euid==0` and `SO_PEERCRED` against the `sep-admin` UID, reads at most 16 bytes and only accepts exact `CHECK\n`/`UPDATE\n` opcodes to start the fixed units `server-dashboard-admin-fleet-check.service` (1800 s timeout) and `server-dashboard-admin-fleet-update.service` (7200 s timeout). Both oneshot units run as `sep-admin` with `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, `ProtectSystem=strict`, `ProtectHome=true` and `StateDirectory=spanish-empire-panel-admin`; they use no `sudo`, `sudoers`, shell or HTTP-supplied commands/arguments.
+- **"Check all" and "Update all" (since `v1.0.55`)**: they act on the **web list of authorised hosts on this page** (`sep-admin` state, `targets.json`), not on the CLI's personal list. They use a fixed local Unix socket (`/run/server-dashboard-admin-fleet-trigger/trigger.sock`, `0660 root:sep-admin`) and a narrow root helper (`admin-fleet-trigger.py`) that validates `euid==0` and `SO_PEERCRED` against the `sep-admin` UID, reads at most 16 bytes and only accepts exact `CHECK\n`/`UPDATE\n` opcodes to start the fixed units `server-dashboard-admin-fleet-check.service` (1800 s timeout) and `server-dashboard-admin-fleet-update.service` (7200 s timeout). Both oneshot units run as `sep-admin` with `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, `ProtectSystem=strict`, `ProtectHome=true` and `StateDirectory=spanish-empire-panel-admin`; they use no `sudo`, `sudoers`, shell or HTTP-supplied commands/arguments.
 - **Progress, history and limits**: `admin-fleet.py` writes `job.json`/`job-history.json` atomically (`0600`) under `job.lock` (`flock`, `0600`, `O_NOFOLLOW`); the UI shows live progress and history and `GET /api/admin/job` reconciles a `running` job whose lock is no longer held to `error` (interrupted process). `check`/`update-all` require an HTTPS session, `allowed_origin`, `X-SEP-CSRF` and JSON ≤ 4096 bytes; they apply a 10 s cooldown and check `job_in_progress()` under lock. `update-all` requires this panel to be `principal`, checks every target first and only updates if they are reachable, then updates this panel at the end if a version is pending.
 - **Primary role ("★ Set as primary" / "Remove primary role")**: remains **console-only** through `sudo miura-panel-fleet primary` or `sudo miura-panel-fleet secondary`; the backend keeps `primary` rejected with HTTP 400, the role buttons remain disabled and the root helper has no role opcode. In the UI, "Update all" appears disabled with an explanation when this node is not primary.
 - **No privilege changes**: `sep-admin` still has no sudoers rules, and `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, `ProtectSystem=strict` and the fail-closed IPv4 allowlist remain intact. If the version check fails, the header shows the real error instead of "up to date".
@@ -236,6 +236,7 @@ When testing code changes, build your own package and export `MIURA_INSTALLER_PA
 | [SECURITY.md](SECURITY.md) | Security model and private vulnerability reporting (ES/EN). |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Project community standards. |
 | [CHANGELOG.md](CHANGELOG.md) | Changes by version. |
+| [RELEASE_NOTES_v1.0.55.md](RELEASE_NOTES_v1.0.55.md) | `v1.0.55` release notes. |
 | [RELEASE_NOTES_v1.0.54.md](RELEASE_NOTES_v1.0.54.md) | `v1.0.54` release notes. |
 | [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md) | `v1.0.53` release notes. |
 | [docs/release-migration.md](docs/release-migration.md) | Update and release migration contract. |
