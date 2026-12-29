@@ -34,7 +34,7 @@ Miura Panel is a lightweight monitoring and optional remote administration dashb
 - **Local update from the web UI** ("Update this panel only"): same-origin, session and CSRF; the backend uses Unix socket `/run/server-dashboard-admin-update/trigger.sock` (group `sep-admin`, mode `0660`, `Accept=yes`, `MaxConnections=1`). `admin-update-trigger.py` validates `SO_PEERCRED` (`sep-admin` UID), reads exactly `START\n` and only starts `server-dashboard-admin-local-update.service`. No sudo, keeping `NoNewPrivileges` and empty capabilities.
 - **Deliberate limits**: Miura does **not** touch firewall (`nftables`/`ufw`/`iptables`), DNS, router or VPN configuration. A `--normal` install never downloads packages (`python3-psutil` and `openssl` must already be present).
 - **Conservative uninstaller**: uses the ownership manifest `/var/lib/server-dashboard/miura-owned.json` and only removes regular files whose hash, owner and mode match.
-- **Immutable releases**: GitHub Releases with SHA-256 and non-descending Pages manifests at <https://juanramonvf.github.io/miura-panel/updates/stable.json> (update feed serving the latest published release, currently `v1.0.53`).
+- **Immutable releases**: GitHub Releases with SHA-256 and non-descending Pages manifests at <https://juanramonvf.github.io/miura-panel/updates/stable.json> (update feed serving the latest published release, currently `v1.0.54`).
 - **Test TLS fixture disabled by default**: only with `DASHBOARD_TEST_UPDATE_FIXTURE_DIR=/var/lib/server-dashboard/test-update-fixture`, bind exactly `127.0.0.1` and root-owned files does admin HTTPS (`127.0.0.1:8767`) serve fixed feed/installer/slow-redirect routes. The updater accepts a local test CA only under that exact configuration; normal mode requires HTTPS with a system CA and rejects arbitrary URLs and redirects outside the approved origin.
 
 ### HTTPS session and configured lifetime
@@ -72,7 +72,7 @@ sha256sum -c install-spanish-empire-panel-v1.0.54.sh.sha256
 sudo bash install-spanish-empire-panel-v1.0.54.sh --normal
 ```
 
-> **Version status:** `v1.0.54` is the version prepared in this change (local commits, not yet published); the GitHub Releases links will work once the maintainer publishes the `v1.0.54` release. In the meantime, the latest stable published release served by `stable.json` (verified on 2026-12-29: `version: "1.0.53"`) is `v1.0.53`: <https://github.com/juanramonvf/miura-panel/releases/tag/v1.0.53> (official `v1.0.53` installer with SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`). The `v1.0.54` SHA-256 is this reproducible local build's hash and will be verified against the official asset after the tag/release is published.
+> **Version status:** the latest published release is **`v1.0.54`** (`version.json` stays at `1.0.54` and `dist/` keeps the 4 `v1.0.54` artifacts unchanged in this PR). The web batch backend `check`/`update-all` described in the fleet section is in the issue #35 branch/PR, pending ADR review, CI and merge; it is not part of published `v1.0.54`. In published `v1.0.54` those buttons remain disabled and the backend returns HTTP 400.
 
 On a new interactive TTY install, `--normal` offers a first-run wizard: it starts from loopback and lets you explicitly choose LAN candidates, WireGuard (`wg*`), ZeroTier (`zt*`) and individual Tailscale peers (`/32`, via `tailscale status --json`); it never offers the whole CGNAT range or Docker/virtual interfaces, and manual CIDR entry is available as a fallback. Optionally it configures HTTPS (local self-signed certificate, existing PEM or Let's Encrypt), creates the admin account and validates the endpoint before enabling `server-dashboard-admin.service`; it prints the exact URLs at the end. Without a TTY (or if skipped), the installer asks for no credentials and does not enable HTTPS; administration can be configured later with `sudo miura-panel-admin-setup` (local recovery: `--recover`).
 
@@ -169,15 +169,29 @@ Documented limitations (`docs/development/v1.0.52-docker-robustness.md`): defaul
 
 ## SSH fleet and web actions
 
-In `v1.0.53` (published release fixing issue #30, now closed), HTTPS administration keeps target/key management and SSH host-key fingerprint scanning and remote Docker (`docker-remote` with an operation allowlist and confirmation), and the header provides the update check:
+The latest published release is **`v1.0.54`**. In that release the "Check all" and "Update all" buttons remain disabled and the backend rejects `check`, `update-all` and `primary` with HTTP 400. **The web batch backend described below is implemented in the issue #35 branch/PR and is pending ADR review, CI and merge; it is not yet published in `v1.0.54`.**
+
+In HTTPS administration, target/key management and SSH host-key fingerprint scanning and remote Docker (`docker-remote` with an operation allowlist and confirmation) remain available as before and stay bound to the targets in `sep-admin` state:
 
 - **"Update this panel only" (`update-local`)**: works with an HTTPS session, CSRF and same-origin through the fixed Unix socket validated with `SO_PEERCRED` (no `sudo`).
 - **Header `↻` check button (`update-check`)**: works from the web UI without `sudo` or `systemctl`; it runs the official updater's bounded HTTPS check (`update.py` `check()`) in process and serves the updated status through `GET /panel-update.json` to both session and HTTPS guest according to the existing public allowlist. The result is stored with mode `0600` inside the `sep-admin` `StateDirectory`.
-- **SSH targets/keys and remote Docker**: remain available as before and stay bound to the targets in `sep-admin` state.
-- **"Check all", "Update all", "★ Set as primary" and "Remove primary role"**: appear disabled with an explanation in the UI. The backend rejects any direct request to `check`, `update-all` or `primary` with HTTP 400 and an explicit message, without invoking `sudo` or `systemctl`. In `v1.0.52` those actions failed because they targeted nonexistent units; in `v1.0.53` they are explicitly blocked and `sudo_exact` no longer exists. If the version check fails, the header shows the real error instead of "up to date".
-- **No security changes**: `sep-admin` still has no sudoers rules, and `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, `ProtectSystem=strict` and the fail-closed IPv4 allowlist remain intact. There are no new systemd units or root helpers.
+- **"Check all" and "Update all" (issue #35 branch/PR, not yet published)**: they act on the **web list of authorised hosts on this page** (`sep-admin` state, `targets.json`), not on the CLI's personal list. They use a fixed local Unix socket (`/run/server-dashboard-admin-fleet-trigger/trigger.sock`, `0660 root:sep-admin`) and a narrow root helper (`admin-fleet-trigger.py`) that validates `euid==0` and `SO_PEERCRED` against the `sep-admin` UID, reads at most 16 bytes and only accepts exact `CHECK\n`/`UPDATE\n` opcodes to start the fixed units `server-dashboard-admin-fleet-check.service` (1800 s timeout) and `server-dashboard-admin-fleet-update.service` (7200 s timeout). Both oneshot units run as `sep-admin` with `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, `ProtectSystem=strict`, `ProtectHome=true` and `StateDirectory=spanish-empire-panel-admin`; they use no `sudo`, `sudoers`, shell or HTTP-supplied commands/arguments.
+- **Progress, history and limits**: `admin-fleet.py` writes `job.json`/`job-history.json` atomically (`0600`) under `job.lock` (`flock`, `0600`, `O_NOFOLLOW`); the UI shows live progress and history and `GET /api/admin/job` reconciles a `running` job whose lock is no longer held to `error` (interrupted process). `check`/`update-all` require an HTTPS session, `allowed_origin`, `X-SEP-CSRF` and JSON ≤ 4096 bytes; they apply a 10 s cooldown and check `job_in_progress()` under lock. `update-all` requires this panel to be `principal`, checks every target first and only updates if they are reachable, then updates this panel at the end if a version is pending.
+- **Primary role ("★ Set as primary" / "Remove primary role")**: remains **console-only** through `sudo miura-panel-fleet primary` or `sudo miura-panel-fleet secondary`; the backend keeps `primary` rejected with HTTP 400, the role buttons remain disabled and the root helper has no role opcode. In the UI, "Update all" appears disabled with an explanation when this node is not primary.
+- **No privilege changes**: `sep-admin` still has no sudoers rules, and `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, `ProtectSystem=strict` and the fail-closed IPv4 allowlist remain intact. If the version check fails, the header shows the real error instead of "up to date".
 
-The secure design work needed to offer fleet batches or role changes from the web UI is tracked in [ROADMAP.md](ROADMAP.md) (issue #35). **Do not add sudoers rules for `sep-admin` or remove `NoNewPrivileges`.**
+**Two separate lists (never synchronised):**
+
+| Aspect | Web list (`sep-admin`) | Per-user CLI list (`fleet.py`) |
+|---|---|---|
+| Store | `/var/lib/spanish-empire-panel-admin/targets.json` | `~/.config/spanish-empire-panel/fleet.json` |
+| Key/fingerprints | `id_ed25519` and `known_hosts` in `sep-admin` state | `~/.ssh/sep_fleet_ed25519` and `~/.ssh/known_hosts` of the user |
+| Use | Web buttons, `job.json` and web history | `miura-panel-fleet check|update` on the console, normal user without `sudo` |
+| Management | "Authorised hosts" in the UI | `miura-panel-fleet init/add/remove` |
+
+A host added only through the web UI does not appear in `miura-panel-fleet list` and vice versa. What they do share is the global role designation (`/var/www/server-dashboard/fleet-role.json`, only modifiable with `sudo miura-panel-fleet primary|secondary`) and the panel's fixed local update socket (`server-dashboard-admin-update-trigger.socket`, `START\n`) when the web batch updates the primary panel at the end.
+
+The design, threat model and validation are in [docs/development/issue-35-fleet-web-actions-adr.md](docs/development/issue-35-fleet-web-actions-adr.md); tracking is in [ROADMAP.md](ROADMAP.md) (issue #35). **Do not add sudoers rules for `sep-admin` or remove `NoNewPrivileges`.**
 
 Verified command-line alternatives:
 
@@ -210,7 +224,7 @@ python3 -m pip install -r requirements.txt
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 ```
 
-When testing code changes, build your own package and export `MIURA_INSTALLER_PATH`/`MIURA_MANIFEST_PATH` before running the suite (exact commands in [CONTRIBUTING.md](CONTRIBUTING.md)). On `nosuid` environments the full suite fails in `chmod 2770`/setgid even for correct code; without `node`, JS checks are skipped cleanly. Real measured results and a reproducible green subset are documented in [docs/lanzamiento-2026-12-28.md](docs/lanzamiento-2026-12-28.md). The `v1.0.53` regressions (web actions without `sudo`, local update socket, disabled UI and `fleet.py` input validation) are in `tests/test_admin_actions_v1053.py`, `tests/test_update_fixture.py` and `tests/test_fleet_input_validation.py`; validation details are in [docs/development/v1.0.53-admin-web-actions.md](docs/development/v1.0.53-admin-web-actions.md). The `v1.0.54` regressions (persistent sessions, per-instance cookie, CSRF and revocations) are in `tests/test_session_persistence_v1054.py` and [docs/development/v1.0.54-session-persistence.md](docs/development/v1.0.54-session-persistence.md). Privileged `sudo` tests and the systemd/TLS/SSH integration test must run only in CI or disposable VMs.
+When testing code changes, build your own package and export `MIURA_INSTALLER_PATH`/`MIURA_MANIFEST_PATH` before running the suite (exact commands in [CONTRIBUTING.md](CONTRIBUTING.md)). On `nosuid` environments the full suite fails in `chmod 2770`/setgid even for correct code; without `node`, JS checks are skipped cleanly. Real measured results and a reproducible green subset are documented in [docs/lanzamiento-2026-12-28.md](docs/lanzamiento-2026-12-28.md). The `v1.0.53` regressions (web actions without `sudo`, local update socket, disabled UI and `fleet.py` input validation) are in `tests/test_admin_actions_v1053.py`, `tests/test_update_fixture.py` and `tests/test_fleet_input_validation.py`; validation details are in [docs/development/v1.0.53-admin-web-actions.md](docs/development/v1.0.53-admin-web-actions.md). The `v1.0.54` regressions (persistent sessions, per-instance cookie, CSRF and revocations) are in `tests/test_session_persistence_v1054.py` and [docs/development/v1.0.54-session-persistence.md](docs/development/v1.0.54-session-persistence.md). The issue #35 web batch backend tests (root helper, socket, systemd units, `job.json` reconciliation, limits and UI) are in `tests/test_admin_fleet_web_actions.py` (32 tests) and the ADR is [docs/development/issue-35-fleet-web-actions-adr.md](docs/development/issue-35-fleet-web-actions-adr.md); the release payload now contains 22 files including `admin-fleet-trigger.py`. Privileged `sudo` tests and the systemd/TLS/SSH integration test must run only in CI or disposable VMs.
 
 ## Documentation
 
@@ -222,9 +236,10 @@ When testing code changes, build your own package and export `MIURA_INSTALLER_PA
 | [SECURITY.md](SECURITY.md) | Security model and private vulnerability reporting (ES/EN). |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Project community standards. |
 | [CHANGELOG.md](CHANGELOG.md) | Changes by version. |
-| [RELEASE_NOTES_v1.0.54.md](RELEASE_NOTES_v1.0.54.md) | `v1.0.54` release notes (local candidate). |
+| [RELEASE_NOTES_v1.0.54.md](RELEASE_NOTES_v1.0.54.md) | `v1.0.54` release notes. |
 | [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md) | `v1.0.53` release notes. |
 | [docs/release-migration.md](docs/release-migration.md) | Update and release migration contract. |
+| [docs/development/issue-35-fleet-web-actions-adr.md](docs/development/issue-35-fleet-web-actions-adr.md) | ADR, threat model and validation for web fleet batches (issue #35, unpublished branch/PR). |
 | [docs/development/v1.0.54-session-persistence.md](docs/development/v1.0.54-session-persistence.md) | v1.0.54 session persistence design, security and validation. |
 | [docs/development/v1.0.53-admin-web-actions.md](docs/development/v1.0.53-admin-web-actions.md) | v1.0.53 web actions design, security and validation. |
 | [docs/development/v1.0.52-docker-robustness.md](docs/development/v1.0.52-docker-robustness.md) | v1.0.52 Docker design and limitations. |
