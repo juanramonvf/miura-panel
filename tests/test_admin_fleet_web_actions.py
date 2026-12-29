@@ -720,7 +720,7 @@ class FleetTriggerClientTests(unittest.TestCase):
             "message": "Esperando",
             "events": [],
             "items": [],
-            "local": {"current": "1.0.53", "latest": "1.0.54",
+            "local": {"current": "1.0.54", "latest": "1.0.55",
                       "pending": True, "state": "updating"},
         }), encoding="utf-8")
         with patch.object(self.module, "status_of_unit",
@@ -730,7 +730,7 @@ class FleetTriggerClientTests(unittest.TestCase):
         self.assertEqual(job["state"], "done")
         self.assertEqual(job["phase"], "finished")
         self.assertEqual(job["local"]["state"], "updated")
-        self.assertEqual(job["local"]["current"], "1.0.54")
+        self.assertEqual(job["local"]["current"], "1.0.55")
         self.assertIs(job["local"]["pending"], False)
 
         self.module.fleet.JOB.write_text(json.dumps({
@@ -742,7 +742,7 @@ class FleetTriggerClientTests(unittest.TestCase):
             "message": "Esperando",
             "events": [],
             "items": [],
-            "local": {"current": "1.0.53", "latest": "1.0.54",
+            "local": {"current": "1.0.54", "latest": "1.0.55",
                       "pending": True, "state": "updating"},
         }), encoding="utf-8")
         with patch.object(self.module, "status_of_unit",
@@ -752,7 +752,7 @@ class FleetTriggerClientTests(unittest.TestCase):
         self.assertEqual(job["state"], "error")
         self.assertEqual(job["phase"], "finished")
         self.assertEqual(job["local"]["state"], "error")
-        self.assertEqual(job["local"]["current"], "1.0.53")
+        self.assertEqual(job["local"]["current"], "1.0.54")
         self.assertIn("exit-code", job["message"])
 
 
