@@ -8,6 +8,10 @@ La última release publicada (`v1.0.53`, release inmutable publicada el 2026-12-
 
 La release `v1.0.53` incorpora la corrección del issue #30 descrita abajo (issue ya cerrado).
 
+## Candidata local v1.0.54 (preparada, pendiente de publicar)
+
+La candidata local `v1.0.54`, preparada en commits locales sin push ni tag, incorpora la **sesión HTTPS persistente**: almacén `sessions.json` `0600` en el `StateDirectory` sin tokens ni CSRF en claro, cookie por instancia `sep_adm_<puerto>` con `Secure`/`HttpOnly`/`Path=/`/`SameSite=Lax` y caducidad absoluta según `session_hours`, revocaciones persistidas y doble guarda CSRF (`Origin`/`Sec-Fetch-Site` y `X-SEP-CSRF`) sin rebajar privilegios. Queda pendiente de revisión, CI en GitHub, tag y release inmutable por el mantenedor; hasta entonces la última release publicada sigue siendo `v1.0.53`. El issue #35 (lotes de flota y rol web) sigue abierto y sin cambios respecto a `v1.0.53`.
+
 ## Prioridad 1 — corrección del issue #30 (publicada) y deuda de diseño
 
 La corrección del issue #30 está fusionada en `main` y publicada en `v1.0.53`:
@@ -23,7 +27,7 @@ La corrección del issue #30 está fusionada en `main` y publicada en `v1.0.53`:
 - Nunca deben añadirse reglas sudoers a `sep-admin` ni quitarse `NoNewPrivileges` o `RestrictSUIDSGID`.
 - Hay que aclarar y documentar la convivencia de las dos listas de destinos: la lista de la web (`admin-fleet.py`, estado de `sep-admin`) y la lista por usuario de la CLI (`fleet.py`, en el home del usuario), que hoy son almacenes distintos.
 
-También se propone mantener actualizada la política de `dist/` en futuras releases: los artefactos `v1.0.52` y los 4 de `v1.0.53` (SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`) están verificados byte a byte con sus releases oficiales publicadas; en futuras releases debe verificarse igualmente su SHA-256 contra el asset oficial tras publicar el tag.
+También se propone mantener actualizada la política de `dist/` en futuras releases: los artefactos `v1.0.52` y los 4 de `v1.0.53` (SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`) están verificados byte a byte con sus releases oficiales publicadas; los 4 artefactos de `v1.0.54` (build reproducible local, instalador `1846928` bytes y SHA-256 `5497fa4c20a9116e32999884aba61432d0cac3239936a4527628e83f604f8677`) deberán verificarse contra el asset oficial tras publicar el tag/release `v1.0.54`. En futuras releases debe verificarse igualmente su SHA-256 contra el asset oficial tras publicar el tag.
 
 ## Prioridad 2 — documentación y adopción
 
