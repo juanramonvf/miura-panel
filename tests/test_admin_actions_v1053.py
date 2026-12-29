@@ -106,7 +106,7 @@ def _headers_for(module, token, csrf, *, include_cookie=True, send_csrf=True,
         "Sec-Fetch-Site": "same-origin",
     }
     if include_cookie:
-        headers["Cookie"] = f"sep_adm={token}"
+        headers["Cookie"] = f"{module.SESSION_COOKIE}={token}"
     if send_csrf:
         headers["X-SEP-CSRF"] = csrf if csrf_value is None else csrf_value
     return headers
@@ -142,9 +142,8 @@ def _get_from(module, token, csrf, path, *, include_cookie=True):
     return captured
 
 
-def _add_session(module, token="test-token", csrf="test-csrf"):
-    with module.lock:
-        module.sessions[token] = {"csrf": csrf, "until": time.time() + 3600}
+def _add_session(module, token="test-token"):
+    return module.store_session(token, time.time() + 3600)["csrf"]
 
 
 class AdminWebActionsTests(unittest.TestCase):
@@ -153,13 +152,9 @@ class AdminWebActionsTests(unittest.TestCase):
         self.module = self._loader.__enter__()
         self.addCleanup(self._loader.__exit__, None, None, None)
         self.token = "test-token"
-        self.csrf = "test-csrf"
-        with self.module.lock:
-            self.module.sessions[self.token] = {
-                "csrf": self.csrf,
-                "until": time.time() + 3600,
-            }
-        self.addCleanup(self.module.sessions.clear)
+        self.csrf = self.module.store_session(
+            self.token, time.time() + 3600)["csrf"]
+        self.addCleanup(self.module.clear_sessions)
         self.addCleanup(self.module.scans.clear)
         self.addCleanup(self.module.RESET_RATE.clear)
         self.addCleanup(self.module.last_job_launch.__setitem__, 0, 0.0)
@@ -180,7 +175,7 @@ class AdminWebActionsTests(unittest.TestCase):
             "Sec-Fetch-Site": "same-origin",
         }
         if include_cookie:
-            headers["Cookie"] = f"sep_adm={self.token}"
+            headers["Cookie"] = f"{self.module.SESSION_COOKIE}={self.token}"
         if send_csrf:
             headers["X-SEP-CSRF"] = self.csrf if csrf_value is None else csrf_value
         return headers
@@ -536,20 +531,20 @@ class AdminWebUpdaterLoadingTests(unittest.TestCase):
                 self.assertEqual(module.WEB, web)
                 self.assertEqual(module.updater.WEB, web)
                 self.assertTrue(Path(module.updater.__file__).resolve().is_relative_to(sbin))
-                _add_session(module)
+                csrf = _add_session(module)
                 with patch.object(
                         module.updater, "fetch_manifest",
                         return_value=("1.0.54", "https://example.invalid/install.sh", "b" * 64)), \
                         patch.object(module.subprocess, "run",
                                      side_effect=AssertionError("no subprocess allowed")):
-                    responses = _post_to(module, "test-token", "test-csrf", "update-check")
+                    responses = _post_to(module, "test-token", csrf, "update-check")
                     self.assertEqual(len(responses), 1)
                     code, body = responses[0]
                     self.assertEqual(code, 200)
                     self.assertIs(body["ok"], True)
                     self.assertEqual(body["status"], "ok")
                     self.assertEqual(body["latest"], "1.0.54")
-                    got = _get_from(module, "test-token", "test-csrf", "/panel-update.json")
+                    got = _get_from(module, "test-token", csrf, "/panel-update.json")
                     self.assertEqual(got[0][0], 200)
                     self.assertEqual(got[0][1]["latest"], "1.0.54")
                     self.assertGreater(got[0][1]["checked_at"], base_at)

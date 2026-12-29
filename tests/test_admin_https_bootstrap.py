@@ -707,7 +707,7 @@ WantedBy=multi-user.target
                 response = connection.getresponse()
                 self.assertEqual(response.status, 403, response.read().decode("utf-8"))
                 self.assertFalse(
-                    any(key.lower() == "set-cookie" and value.startswith("sep_adm=")
+                    any(key.lower() == "set-cookie" and value.startswith("sep_adm")
                         for key, value in response.getheaders()),
                     "failed login must not issue an authentication cookie",
                 )
@@ -721,8 +721,13 @@ WantedBy=multi-user.target
                 self.assertEqual(response.status, 200)
                 self.assertEqual(login_result["next"], "/configuracion")
                 cookies = response.getheaders()
-                cookie = next(value.split(";", 1)[0] for key, value in cookies if key.lower() == "set-cookie" and value.startswith("sep_adm="))
-                self.assertTrue(any(key.lower() == "set-cookie" and "Secure" in value and "HttpOnly" in value and "SameSite=Strict" in value for key, value in cookies))
+                cookie = next(value.split(";", 1)[0] for key, value in cookies if key.lower() == "set-cookie" and value.startswith("sep_adm_"))
+                session_cookie_name = cookie.split("=", 1)[0]
+                self.assertRegex(session_cookie_name, r"^sep_adm_\d+$")
+                session_cookie_header = next(value for key, value in cookies if key.lower() == "set-cookie" and value.startswith(session_cookie_name + "="))
+                self.assertTrue(all(attr in session_cookie_header for attr in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/")))
+                max_age = int(next(part.split("=", 1)[1] for part in session_cookie_header.split(";") if part.strip().startswith("Max-Age=")))
+                self.assertGreater(max_age, 0)
                 connection.close()
 
                 connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)
@@ -781,7 +786,7 @@ WantedBy=multi-user.target
                     "Content-Type": "application/json", "X-SEP-CSRF": state["csrf"]})
                 response = connection.getresponse()
                 self.assertEqual(response.status, 200)
-                self.assertTrue(any(key.lower() == "set-cookie" and value.startswith("sep_adm=")
+                self.assertTrue(any(key.lower() == "set-cookie" and value.startswith(session_cookie_name + "=")
                                     and "Max-Age=0" in value for key, value in response.getheaders()))
                 response.read()
                 connection.close()
@@ -1138,7 +1143,7 @@ WantedBy=multi-user.target
                 response = connection.getresponse()
                 response.read()
                 self.assertEqual(response.status, 403)
-                self.assertFalse(any(key.lower() == "set-cookie" and value.startswith("sep_adm=")
+                self.assertFalse(any(key.lower() == "set-cookie" and value.startswith("sep_adm")
                                      for key, value in response.getheaders()))
                 connection.close()
 
@@ -1151,9 +1156,14 @@ WantedBy=multi-user.target
                 response.read()
                 self.assertEqual(response.status, 200)
                 cookie = next(value.split(";", 1)[0] for key, value in response.getheaders()
-                              if key.lower() == "set-cookie" and value.startswith("sep_adm="))
-                self.assertTrue(any(key.lower() == "set-cookie" and "Secure" in value and "HttpOnly" in value
-                                    and "SameSite=Strict" in value for key, value in response.getheaders()))
+                              if key.lower() == "set-cookie" and value.startswith("sep_adm_"))
+                session_cookie_name = cookie.split("=", 1)[0]
+                self.assertRegex(session_cookie_name, r"^sep_adm_\d+$")
+                session_cookie_header = next(value for key, value in response.getheaders()
+                                             if key.lower() == "set-cookie" and value.startswith(session_cookie_name + "="))
+                self.assertTrue(all(attr in session_cookie_header for attr in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/")))
+                max_age = int(next(part.split("=", 1)[1] for part in session_cookie_header.split(";") if part.strip().startswith("Max-Age=")))
+                self.assertGreater(max_age, 0)
                 connection.close()
 
                 connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)

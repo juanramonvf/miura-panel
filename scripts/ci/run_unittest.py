@@ -24,6 +24,7 @@ FIXTURE_SECRETS = (
     "incorrect-password",
     "owner@example.test",
     "sep_adm=test-session-cookie",
+    "sep_adm_8767=test-session-cookie",
 )
 
 SECRET_ENV_NAME = re.compile(
@@ -36,7 +37,7 @@ SECRET_FIELD = re.compile(
 )
 BEARER_TOKEN = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*")
 URL_CREDENTIALS = re.compile(r"(?i)(https?://[^:/\s]+:)[^@/\s]+(@)")
-ADMIN_COOKIE = re.compile(r"(?i)\bsep_adm=[^;\s]+")
+ADMIN_COOKIE = re.compile(r"(?i)\bsep_adm(?:_\d+)?=[^;\s]+")
 PRIVATE_KEY = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
     re.S,
