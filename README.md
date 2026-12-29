@@ -36,7 +36,7 @@ Miura Panel es un panel ligero para servidores Debian/Ubuntu con systemd: VPS, h
 - **Actualización local desde la web** («Actualizar solo este panel»): same-origin, sesión y CSRF; el backend usa el socket Unix `/run/server-dashboard-admin-update/trigger.sock` (grupo `sep-admin`, modo `0660`, `Accept=yes`, `MaxConnections=1`). El helper `admin-update-trigger.py` valida `SO_PEERCRED` (UID de `sep-admin`), lee exactamente `START\n` y solo inicia `server-dashboard-admin-local-update.service`. Sin sudo, conservando `NoNewPrivileges` y capabilities vacías.
 - **Límites deliberados**: Miura **no** toca firewall (`nftables`/`ufw`/`iptables`), DNS, router ni configuración VPN. En instalación `--normal` no descarga paquetes (`python3-psutil` y `openssl` deben estar presentes previamente).
 - **Desinstalador conservador**: usa el manifiesto de propiedad `/var/lib/server-dashboard/miura-owned.json` y solo elimina archivos regulares con hash, propietario y modo coincidentes.
-- **Releases inmutables**: GitHub Releases con SHA-256 y manifiestos Pages no descendentes en <https://juanramonvf.github.io/miura-panel/updates/stable.json> (feed de actualización que sirve la última release publicada).
+- **Releases inmutables**: GitHub Releases con SHA-256 y manifiestos Pages no descendentes en <https://juanramonvf.github.io/miura-panel/updates/stable.json> (feed de actualización que sirve la última release publicada, actualmente `v1.0.53`).
 - **Fixture TLS de test desactivada por defecto**: solo con `DASHBOARD_TEST_UPDATE_FIXTURE_DIR=/var/lib/server-dashboard/test-update-fixture`, bind exactamente `127.0.0.1` y ficheros root-owned se sirven rutas fijas de feed/installer/redirect lento en admin HTTPS (`127.0.0.1:8767`). El updater acepta CA local de test solo con esa configuración exacta; el modo normal exige HTTPS con CA del sistema y no permite URLs arbitrarias ni redirects fuera del origen aprobado.
 
 ## Requisitos
@@ -57,7 +57,7 @@ Desarrollo:
 
 ## Instalación rápida (v1.0.53)
 
-Instalador autocontenido preparado para `v1.0.53` (`1845805` bytes, < 2 MiB; SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`; corresponde a la build reproducible local de `v1.0.53` corregida):
+Instalador autocontenido de `v1.0.53`, publicado en GitHub Releases como asset oficial (`1845805` bytes, < 2 MiB; SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`):
 
 ```sh
 curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.53/install-spanish-empire-panel-v1.0.53.sh
@@ -66,7 +66,7 @@ sha256sum -c install-spanish-empire-panel-v1.0.53.sh.sha256
 sudo bash install-spanish-empire-panel-v1.0.53.sh --normal
 ```
 
-> **Estado de la release:** la descarga directa requiere que el mantenedor haya publicado la release `v1.0.53` en GitHub Releases; si aún no está publicada, descarga la última release disponible desde <https://github.com/juanramonvf/miura-panel/releases>.
+> **Estado de la release:** `v1.0.53` está publicada en GitHub Releases como release inmutable el 2026-12-29, con el instalador de SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`. El feed estable <https://juanramonvf.github.io/miura-panel/updates/stable.json> sirve `v1.0.53` con ese mismo SHA-256.
 
 En una instalación nueva interactiva con TTY, `--normal` ofrece un asistente de primer arranque: parte de loopback y permite elegir explícitamente candidatos LAN, WireGuard (`wg*`), ZeroTier (`zt*`) y peers individuales Tailscale (`/32`, mediante `tailscale status --json`); nunca ofrece CGNAT completo ni Docker/virtuales, y permite introducir CIDR manuales como alternativa. Opcionalmente configura HTTPS (certificado local autofirmado, PEM existente o Let's Encrypt) creando la cuenta administradora y validando el endpoint antes de activar `server-dashboard-admin.service`; al terminar muestra las URL exactas. Sin TTY (o si se omite), el instalador no pide credenciales ni activa HTTPS y la administración puede configurarse después con `sudo miura-panel-admin-setup` (recuperación local: `--recover`).
 
@@ -163,7 +163,7 @@ Limitaciones documentadas (`docs/development/v1.0.52-docker-robustness.md`): `Re
 
 ## Flota SSH y acciones web
 
-En `v1.0.53` la administración HTTPS mantiene la gestión de destinos/claves y escaneo de huella SSH y el Docker remoto (`docker-remote` con allowlist de operaciones y confirmación), y la cabecera incorpora la comprobación de actualización:
+En `v1.0.53` (release publicada que corrige el issue #30, ya cerrado) la administración HTTPS mantiene la gestión de destinos/claves y escaneo de huella SSH y el Docker remoto (`docker-remote` con allowlist de operaciones y confirmación), y la cabecera incorpora la comprobación de actualización:
 
 - **«Actualizar solo este panel» (`update-local`)**: funciona con sesión HTTPS, CSRF y same-origin mediante el socket Unix fijo con `SO_PEERCRED` (sin `sudo`).
 - **Botón `↻` de comprobar nueva versión (`update-check`)**: funciona desde la web sin `sudo` ni `systemctl`; ejecuta en proceso la comprobación HTTPS acotada del actualizador oficial (`update.py` `check()`) y sirve el estado actualizado por `GET /panel-update.json` a sesión e invitado HTTPS según la allowlist pública existente. El resultado se guarda en modo `0600` en el `StateDirectory` de `sep-admin`.
@@ -216,7 +216,7 @@ Para probar cambios de código, construye un paquete propio y exporta `MIURA_INS
 | [SECURITY.md](SECURITY.md) | Modelo de seguridad y reporte privado de vulnerabilidades (ES/EN). |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Normas de convivencia del proyecto. |
 | [CHANGELOG.md](CHANGELOG.md) | Cambios por versión. |
-| [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md) | Notas de la release actual. |
+| [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md) | Notas de versión de `v1.0.53`. |
 | [docs/release-migration.md](docs/release-migration.md) | Contrato de actualización y migración de releases. |
 | [docs/development/v1.0.53-admin-web-actions.md](docs/development/v1.0.53-admin-web-actions.md) | Diseño, seguridad y validación de las acciones web de v1.0.53. |
 | [docs/development/v1.0.52-docker-robustness.md](docs/development/v1.0.52-docker-robustness.md) | Diseño y limitaciones Docker de v1.0.52. |
