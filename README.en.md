@@ -27,7 +27,7 @@ Miura Panel is a lightweight monitoring and optional remote administration dashb
 
 - **Privilege separation**: `www-data` serves read-only HTTP; `sep-admin` (no shell, `/usr/sbin/nologin`) runs HTTPS administration; `sep-fleet` (no shell) serves forced-command SSH; `root` is limited to the collector (`server-dashboard-collector.timer`, `OnUnitActiveSec=60s`, oneshot with `ProtectSystem=strict`), the Docker broker, the updater and socket helpers.
 - **Fail-closed network allowlist**: `DASHBOARD_ALLOWED_NETWORKS` only accepts loopback `127.0.0.0/8`, RFC1918 `10/8`, `172.16/12`, `192.168/16` and CGNAT/Tailscale `100.64.0.0/10`, with loopback always included. An empty, invalid or disallowed list makes `parse_allowed_networks` return `()` (fail-closed); on upgrades or non-loopback listeners without a valid allowlist the service refuses to start.
-- **Hardened HTTPS admin**: PBKDF2-SHA256 password with 510,000 iterations (`admin.json` under `/etc/spanish-empire-panel/`), in-memory sessions, `sep_adm` cookie, `X-SEP-CSRF` CSRF token, `allowed_origin`/same-origin checks, HSTS/CSP headers, rate limiting, SMTP email recovery/change (`smtplib`) and local recovery via `sudo miura-panel-admin-setup --recover`. The unit applies `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, `ProtectSystem=strict` and `UMask=0077`.
+- **Hardened HTTPS admin**: PBKDF2-SHA256 password with 510,000 iterations (`admin.json` under `/etc/spanish-empire-panel/`), persistent sessions in the `StateDirectory`, `sep_adm_<port>` cookie, `X-SEP-CSRF` CSRF token, `allowed_origin`/same-origin checks, HSTS/CSP headers, rate limiting, SMTP email recovery/change (`smtplib`) and local recovery via `sudo miura-panel-admin-setup --recover`. The unit applies `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, `ProtectSystem=strict` and `UMask=0077`.
 - **Certificates**: local self-signed with `openssl`, existing PEM or Let's Encrypt with `certbot` (`certbot` may be installed via apt only with explicit operator consent in `admin-setup`).
 - **Least-privilege SSH fleet**: `sep-fleet` uses forced command `restrict,command=".../spanish-empire-panel-fleet-receiver"` accepting only `check`, `update`, `docker-probe` and `docker`. The `sudoers` entry written by `fleet.py` exists only for `sep-fleet` (`--fleet-apply`, updater `--check` and the `miura-panel-fleet-docker` wrapper with JSON on stdin ≤ 4096 bytes and allowlisted actions `probe/list/update_one/update_group/update_all/status`).
 - **The installer creates NO sudoers rules for `sep-admin`**. It only removes the legacy scoped rule for `server-dashboard-admin-local-update.service` when it matches exactly (mode `440`, no hardlinks, exact content); otherwise it aborts without touching it.
@@ -36,6 +36,14 @@ Miura Panel is a lightweight monitoring and optional remote administration dashb
 - **Conservative uninstaller**: uses the ownership manifest `/var/lib/server-dashboard/miura-owned.json` and only removes regular files whose hash, owner and mode match.
 - **Immutable releases**: GitHub Releases with SHA-256 and non-descending Pages manifests at <https://juanramonvf.github.io/miura-panel/updates/stable.json> (update feed serving the latest published release, currently `v1.0.53`).
 - **Test TLS fixture disabled by default**: only with `DASHBOARD_TEST_UPDATE_FIXTURE_DIR=/var/lib/server-dashboard/test-update-fixture`, bind exactly `127.0.0.1` and root-owned files does admin HTTPS (`127.0.0.1:8767`) serve fixed feed/installer/slow-redirect routes. The updater accepts a local test CA only under that exact configuration; normal mode requires HTTPS with a system CA and rejects arbitrary URLs and redirects outside the approved origin.
+
+### HTTPS session and configured lifetime
+
+- The administrative session survives reloads (`F5`), navigating back from another selector host and service/process restarts.
+- Lifetime is configured in Settings through `session_hours` (`1`, `4`, `12`, `24` or `168` hours; default 12). Expiry is absolute from login: on expiry or logout the session is actually invalidated on the server. Changing the setting applies to new sessions and does not extend or make existing sessions eternal.
+- The cookie is named `sep_adm_<port>` (per-instance, avoiding collisions between panels on the same host and different ports), host-only (no `Domain`) with `Secure`, `HttpOnly` (not readable from JavaScript), `Path=/`, `Max-Age` matching the expiry and `SameSite=Lax`. `Lax` allows returning from another host; `POST` writes require a valid origin (`Origin`/`Host`/`Sec-Fetch-Site`) and the `X-SEP-CSRF` CSRF token.
+- The store lives at `/var/lib/spanish-empire-panel-admin/sessions.json` (`0600` inside the `0700` `sep-admin` directory) with atomic writes and no plaintext session tokens or CSRF in disk: only SHA-256 token digests and expiry, with CSRF derived by HMAC-SHA256 from a protected MAC key. On startup expired sessions are pruned, the store is capped at 1000 sessions and a corrupt or unsafe file fails closed without bringing the service down. Revocations (logout, logout all, password change or password recovery) are persisted.
+- **When upgrading from `v1.0.53` or earlier** one login is required: previous sessions lived in memory and used the old `sep_adm` cookie, so they are not migrated. From that login onward persistence is complete until expiry or revocation.
 
 ## Requirements
 
@@ -53,18 +61,18 @@ Development:
 - `bash`, `sha256sum`, `systemd-analyze` for packaging.
 - `node` optional for the JavaScript checks in `tests/test_frontend_refresh.py` (they are skipped cleanly when missing).
 
-## Quick install (v1.0.53)
+## Quick install (v1.0.54)
 
-Self-contained `v1.0.53` installer, published on GitHub Releases as the official asset (`1845805` bytes, < 2 MiB; SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`):
+Self-contained `v1.0.54` installer prepared in this local branch (`1846928` bytes, < 2 MiB; SHA-256 `5497fa4c20a9116e32999884aba61432d0cac3239936a4527628e83f604f8677`):
 
 ```sh
-curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.53/install-spanish-empire-panel-v1.0.53.sh
-curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.53/install-spanish-empire-panel-v1.0.53.sh.sha256
-sha256sum -c install-spanish-empire-panel-v1.0.53.sh.sha256
-sudo bash install-spanish-empire-panel-v1.0.53.sh --normal
+curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.54/install-spanish-empire-panel-v1.0.54.sh
+curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.54/install-spanish-empire-panel-v1.0.54.sh.sha256
+sha256sum -c install-spanish-empire-panel-v1.0.54.sh.sha256
+sudo bash install-spanish-empire-panel-v1.0.54.sh --normal
 ```
 
-> **Release status:** `v1.0.53` is published on GitHub Releases as an immutable release on 2026-12-29, with installer SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`. The stable feed <https://juanramonvf.github.io/miura-panel/updates/stable.json> serves `v1.0.53` with that same SHA-256.
+> **Version status:** `v1.0.54` is the version prepared in this change (local commits, not yet published); the GitHub Releases links will work once the maintainer publishes the `v1.0.54` release. In the meantime, the latest stable published release served by `stable.json` (verified on 2026-12-29: `version: "1.0.53"`) is `v1.0.53`: <https://github.com/juanramonvf/miura-panel/releases/tag/v1.0.53> (official `v1.0.53` installer with SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`). The `v1.0.54` SHA-256 is this reproducible local build's hash and will be verified against the official asset after the tag/release is published.
 
 On a new interactive TTY install, `--normal` offers a first-run wizard: it starts from loopback and lets you explicitly choose LAN candidates, WireGuard (`wg*`), ZeroTier (`zt*`) and individual Tailscale peers (`/32`, via `tailscale status --json`); it never offers the whole CGNAT range or Docker/virtual interfaces, and manual CIDR entry is available as a fallback. Optionally it configures HTTPS (local self-signed certificate, existing PEM or Let's Encrypt), creates the admin account and validates the endpoint before enabling `server-dashboard-admin.service`; it prints the exact URLs at the end. Without a TTY (or if skipped), the installer asks for no credentials and does not enable HTTPS; administration can be configured later with `sudo miura-panel-admin-setup` (local recovery: `--recover`).
 
@@ -98,10 +106,10 @@ rm -rf -- "$DEMO_ROOT"
 
 ### Path B: isolated installer with `MIURA_ROOT_PREFIX`
 
-The artifact `dist/install-spanish-empire-panel-v1.0.53.sh` is versioned in the repository:
+The artifact `dist/install-spanish-empire-panel-v1.0.54.sh` is versioned in the repository:
 
 ```sh
-MIURA_ROOT_PREFIX=/tmp/miura-test-root bash dist/install-spanish-empire-panel-v1.0.53.sh --normal
+MIURA_ROOT_PREFIX=/tmp/miura-test-root bash dist/install-spanish-empire-panel-v1.0.54.sh --normal
 # or --demo
 ```
 
@@ -113,7 +121,7 @@ In this mode the installer uses `systemctl --root` only to prepare boot links un
 - Check without applying: `miura-panel-update --check` (prints update state JSON; it only writes state to disk when run as root: `sudo miura-panel-update --check`). `--fleet-apply` is internal for fleet/update units; with no arguments it applies after confirmation.
 - Updates preserve `/etc/server-dashboard.conf`, certificates, credentials (hash/salt), networks and unit state; they do not rerun the wizard or ask for credentials.
 - Contract: HTTPS JSON manifest (max 64 KiB, `MAX_MANIFEST = 65536`, keys `version`, `installer`, `sha256`) plus SHA-256 and `bash -n` verification before running the installer. Credentials in URLs and redirects outside the approved origin are rejected.
-- **Size limit**: current `update.py` accepts up to 8 MiB (`MAX_INSTALLER`), but release policy (`package_release.py`, `MAX_LEGACY_INSTALLER`) requires installers ≤ 2 MiB to stay compatible with panels still on updater v1.0.34 (whose actual limit was 2 MiB). See [docs/release-migration.md](docs/release-migration.md) and [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md).
+- **Size limit**: current `update.py` accepts up to 8 MiB (`MAX_INSTALLER`), but release policy (`package_release.py`, `MAX_LEGACY_INSTALLER`) requires installers ≤ 2 MiB to stay compatible with panels still on updater v1.0.34 (whose actual limit was 2 MiB). See [docs/release-migration.md](docs/release-migration.md), [RELEASE_NOTES_v1.0.54.md](RELEASE_NOTES_v1.0.54.md) and [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md).
 
 ## Uninstalling
 
@@ -202,7 +210,7 @@ python3 -m pip install -r requirements.txt
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 ```
 
-When testing code changes, build your own package and export `MIURA_INSTALLER_PATH`/`MIURA_MANIFEST_PATH` before running the suite (exact commands in [CONTRIBUTING.md](CONTRIBUTING.md)). On `nosuid` environments the full suite fails in `chmod 2770`/setgid even for correct code; without `node`, JS checks are skipped cleanly. Real measured results and a reproducible green subset are documented in [docs/lanzamiento-2026-12-28.md](docs/lanzamiento-2026-12-28.md). The `v1.0.53` regressions (web actions without `sudo`, local update socket, disabled UI and `fleet.py` input validation) are in `tests/test_admin_actions_v1053.py`, `tests/test_update_fixture.py` and `tests/test_fleet_input_validation.py`; validation details are in [docs/development/v1.0.53-admin-web-actions.md](docs/development/v1.0.53-admin-web-actions.md). Privileged `sudo` tests and the systemd/TLS/SSH integration test must run only in CI or disposable VMs.
+When testing code changes, build your own package and export `MIURA_INSTALLER_PATH`/`MIURA_MANIFEST_PATH` before running the suite (exact commands in [CONTRIBUTING.md](CONTRIBUTING.md)). On `nosuid` environments the full suite fails in `chmod 2770`/setgid even for correct code; without `node`, JS checks are skipped cleanly. Real measured results and a reproducible green subset are documented in [docs/lanzamiento-2026-12-28.md](docs/lanzamiento-2026-12-28.md). The `v1.0.53` regressions (web actions without `sudo`, local update socket, disabled UI and `fleet.py` input validation) are in `tests/test_admin_actions_v1053.py`, `tests/test_update_fixture.py` and `tests/test_fleet_input_validation.py`; validation details are in [docs/development/v1.0.53-admin-web-actions.md](docs/development/v1.0.53-admin-web-actions.md). The `v1.0.54` regressions (persistent sessions, per-instance cookie, CSRF and revocations) are in `tests/test_session_persistence_v1054.py` and [docs/development/v1.0.54-session-persistence.md](docs/development/v1.0.54-session-persistence.md). Privileged `sudo` tests and the systemd/TLS/SSH integration test must run only in CI or disposable VMs.
 
 ## Documentation
 
@@ -214,8 +222,10 @@ When testing code changes, build your own package and export `MIURA_INSTALLER_PA
 | [SECURITY.md](SECURITY.md) | Security model and private vulnerability reporting (ES/EN). |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Project community standards. |
 | [CHANGELOG.md](CHANGELOG.md) | Changes by version. |
+| [RELEASE_NOTES_v1.0.54.md](RELEASE_NOTES_v1.0.54.md) | `v1.0.54` release notes (local candidate). |
 | [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md) | `v1.0.53` release notes. |
 | [docs/release-migration.md](docs/release-migration.md) | Update and release migration contract. |
+| [docs/development/v1.0.54-session-persistence.md](docs/development/v1.0.54-session-persistence.md) | v1.0.54 session persistence design, security and validation. |
 | [docs/development/v1.0.53-admin-web-actions.md](docs/development/v1.0.53-admin-web-actions.md) | v1.0.53 web actions design, security and validation. |
 | [docs/development/v1.0.52-docker-robustness.md](docs/development/v1.0.52-docker-robustness.md) | v1.0.52 Docker design and limitations. |
 | [docs/development/v1.0.51-unit-state-rollback.md](docs/development/v1.0.51-unit-state-rollback.md) | Unit state and rollback in v1.0.51. |

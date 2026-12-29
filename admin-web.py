@@ -23,6 +23,7 @@ import secrets
 import socket
 import socketserver
 import ssl
+import stat
 import subprocess
 import sys
 import threading
@@ -114,6 +115,7 @@ SMTP=ROOT/'smtp.json'
 RESET=ROOT/'password-reset.json'
 PENDING_EMAIL=ROOT/'pending-email-change.json'
 SETTINGS=ROOT/'settings.json'
+SESSIONS_FILE=ROOT/'sessions.json'
 PREF=rooted('/var/lib/server-dashboard/preferences/ui.json')
 ROLE=WEB/'fleet-role.json'
 
@@ -135,9 +137,12 @@ config=json.loads(CONF.read_text(encoding='utf-8'))
 web_conf=live.load_dashboard_config()
 BIND=web_conf.get('DASHBOARD_ADMIN_BIND_IP',web_conf.get('DASHBOARD_BIND_IP','127.0.0.1'))
 PORT=int(config.get('port',int(web_conf.get('DASHBOARD_PORT','8766'))+1))
+SESSION_COOKIE=f'sep_adm_{PORT}'
 ALLOWED_DOMAIN=config.get('domain') or ''
 SS=collections.defaultdict(list)
 sessions={}
+SESSION_MAC_KEY=''
+_SESSION_KEY_BYTES=b''
 scans={}
 lock=threading.RLock()
 update_check_lock=threading.Lock()
@@ -200,6 +205,138 @@ def private_json(path, obj):
         os.replace(pending,path)
     finally:
         pending.unlink(missing_ok=True)
+
+
+SESSION_LIMIT=1000
+SESSIONS_MAX_BYTES=262144
+
+
+def _session_digest(token):
+    return hashlib.sha256(str(token).encode('utf-8')).hexdigest()
+
+
+def _derive_csrf(key_hex):
+    return hmac.new(_SESSION_KEY_BYTES,key_hex.encode('ascii'),hashlib.sha256).hexdigest()
+
+
+def _save_sessions():
+    with lock:
+        try:
+            SESSIONS_FILE.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+            now=time.time()
+            records={}
+            for key,value in sessions.items():
+                if not isinstance(value,dict):continue
+                until=value.get('until')
+                if isinstance(until,bool) or not isinstance(until,(int,float)):continue
+                if until<=now:continue
+                records[key]={'until':float(until)}
+            private_json(SESSIONS_FILE,{'version':1,'key':SESSION_MAC_KEY,'sessions':records})
+        except OSError:
+            print('AVISO: no se pudo persistir el almacén de sesiones',file=sys.stderr)
+
+
+def _prune_sessions_locked(now):
+    changed=False
+    for key in list(sessions):
+        value=sessions.get(key)
+        if (not isinstance(value,dict)
+                or isinstance(value.get('until'),bool)
+                or not isinstance(value.get('until'),(int,float))
+                or value['until']<=now):
+            sessions.pop(key,None)
+            changed=True
+    if len(sessions)>SESSION_LIMIT:
+        ordered=sorted(sessions,key=lambda key:sessions[key]['until'])
+        for key in ordered[:-SESSION_LIMIT]:
+            sessions.pop(key,None)
+            changed=True
+    return changed
+
+
+def _load_sessions():
+    global SESSION_MAC_KEY,_SESSION_KEY_BYTES
+    SESSION_MAC_KEY=''
+    _SESSION_KEY_BYTES=b''
+    now=time.time()
+    loaded={}
+    try:
+        st=SESSIONS_FILE.lstat()
+        if (not stat.S_ISREG(st.st_mode) or SESSIONS_FILE.is_symlink()
+                or st.st_nlink!=1 or st.st_size>SESSIONS_MAX_BYTES):
+            raise ValueError('almacén de sesiones no regular o demasiado grande')
+        data=json.loads(SESSIONS_FILE.read_text(encoding='utf-8'))
+        if not isinstance(data,dict) or data.get('version')!=1:
+            raise ValueError('formato de almacén de sesiones inválido')
+        key_hex=data.get('key')
+        if not isinstance(key_hex,str) or not re.fullmatch(r'[0-9a-f]{64}',key_hex):
+            raise ValueError('clave MAC de sesiones inválida')
+        entries=data.get('sessions')
+        if not isinstance(entries,dict):
+            raise ValueError('sesiones inválidas')
+        items=[]
+        for digest,entry in entries.items():
+            if (not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest)
+                    or not isinstance(entry,dict)):
+                continue
+            until=entry.get('until')
+            if isinstance(until,bool) or not isinstance(until,(int,float)):
+                continue
+            if until<=now:
+                continue
+            items.append((digest,float(until)))
+        items.sort(key=lambda item:item[1])
+        if len(items)>SESSION_LIMIT:
+            items=items[-SESSION_LIMIT:]
+        mac_key=bytes.fromhex(key_hex)
+        SESSION_MAC_KEY=key_hex
+        _SESSION_KEY_BYTES=mac_key
+        loaded={digest:{'csrf':_derive_csrf(digest),'until':until} for digest,until in items}
+    except FileNotFoundError:
+        pass
+    except (OSError,ValueError,UnicodeError,TypeError):
+        print('AVISO: almacén de sesiones ausente o inválido; se reinicia vacío',file=sys.stderr)
+    if not re.fullmatch(r'[0-9a-f]{64}',SESSION_MAC_KEY or ''):
+        SESSION_MAC_KEY=secrets.token_hex(32)
+        _SESSION_KEY_BYTES=bytes.fromhex(SESSION_MAC_KEY)
+    return loaded
+
+
+def _init_sessions():
+    loaded=_load_sessions()
+    with lock:
+        sessions.clear()
+        sessions.update(loaded)
+        _save_sessions()
+
+
+def store_session(token,until):
+    key_hex=_session_digest(token)
+    now=time.time()
+    with lock:
+        _prune_sessions_locked(now)
+        record={'csrf':_derive_csrf(key_hex),'until':float(until)}
+        sessions[key_hex]=record
+        _save_sessions()
+        return record
+
+
+def pop_session(token):
+    if not token:return False
+    key_hex=_session_digest(token)
+    with lock:
+        removed=sessions.pop(key_hex,None) is not None
+        _save_sessions()
+        return removed
+
+
+def clear_sessions():
+    with lock:
+        sessions.clear()
+        _save_sessions()
+
+
+_init_sessions()
 
 
 def verify_password(username,password):
@@ -406,14 +543,19 @@ class Handler(live.Handler):
         c=SimpleCookie()
         try:c.load(self.headers.get('Cookie',''))
         except Exception:return None,None
-        token=c.get('sep_adm')
+        token=c.get(SESSION_COOKIE)
         if token is None:return None,None
         val=token.value
+        key=_session_digest(val)
         with lock:
-            s=sessions.get(val)
-            if not s or s['until']<time.time():
-                sessions.pop(val,None)
+            s=sessions.get(key)
+            if not s:
                 return None,None
+            if s['until']<time.time():
+                sessions.pop(key,None)
+                _save_sessions()
+                return None,None
+            s.setdefault('csrf',_derive_csrf(key))
             return val,s
 
     def _auth_required(self):
@@ -621,7 +763,7 @@ class Handler(live.Handler):
                     acc['hash']=secure_hash(password,acc['salt'])
                     private_json(ACCOUNT,acc)
                     PENDING_EMAIL.unlink(missing_ok=True)
-                    sessions.clear()
+                    clear_sessions()
                 return self.send_json(200,{'ok':True,'message':'Contraseña actualizada. Vuelve a iniciar sesión.'})
             except (OSError,ValueError,TypeError,KeyError):
                 return self.send_json(400,{'ok':False,'error':'Enlace inválido, caducado o ya utilizado'})
@@ -637,14 +779,16 @@ class Handler(live.Handler):
             if not verify_password(str(data.get('email',data.get('username',''))),str(data.get('password',''))):
                 time.sleep(0.3)
                 return self.send_json(403,{'ok':False,'error':'Credenciales incorrectas'})
+            ttl=session_hours()*3600
+            now=time.time()
             with lock:
                 SS.pop(key,None)
                 token=secrets.token_urlsafe(40)
-                sessions[token]={'csrf':secrets.token_urlsafe(32),'until':time.time()+session_hours()*3600}
+                store_session(token,now+ttl)
             destination=safe_login_destination(data.get('next','/'))
             body=json.dumps({'ok':True,'next':destination},separators=(',',':')).encode()
             self.send_response(200)
-            self.send_header('Set-Cookie',f'sep_adm={token}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age={session_hours()*3600}')
+            self.send_header('Set-Cookie',f'{SESSION_COOKIE}={token}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age={ttl}')
             self.send_header('Set-Cookie','sep_guest=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
             self.send_header('Content-Type','application/json; charset=utf-8')
             self.send_header('Content-Length',str(len(body)))
@@ -654,9 +798,9 @@ class Handler(live.Handler):
         if s is None:return
         if path=='/api/admin/logout':
             token,_=self._session()
-            with lock:sessions.pop(token,None)
+            pop_session(token)
             self.send_response(200)
-            self.send_header('Set-Cookie','sep_adm=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
+            self.send_header('Set-Cookie',f'{SESSION_COOKIE}=; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=0')
             self.send_header('Set-Cookie','sep_guest=1; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000')
             self.send_header('Content-Length','0');self.end_headers();return
         if not path.startswith('/api/admin/'):
@@ -743,7 +887,7 @@ class Handler(live.Handler):
                         private_json(ACCOUNT,old)
                         PENDING_EMAIL.unlink(missing_ok=True)
                         RESET.unlink(missing_ok=True)
-                        with lock:sessions.clear()
+                        with lock:clear_sessions()
                         result={'message':'Cuenta actualizada. Inicia sesión de nuevo.'}
                 else:
                     if not password:raise ValueError('No hay cambios que guardar')
@@ -752,7 +896,7 @@ class Handler(live.Handler):
                     private_json(ACCOUNT,old)
                     RESET.unlink(missing_ok=True)
                     PENDING_EMAIL.unlink(missing_ok=True)
-                    with lock:sessions.clear()
+                    with lock:clear_sessions()
                     result={'message':'Contraseña actualizada. Inicia sesión de nuevo.'}
             elif action=='confirm-email':
                 token=str(data.get('token',''))
@@ -769,7 +913,7 @@ class Handler(live.Handler):
                     private_json(ACCOUNT,account)
                     PENDING_EMAIL.unlink(missing_ok=True)
                     RESET.unlink(missing_ok=True)
-                    sessions.clear()
+                    clear_sessions()
                 result={'message':'Correo verificado y actualizado. Vuelve a iniciar sesión.'}
             elif action=='smtp':
                 old=smtp_info() or {}
@@ -797,7 +941,7 @@ class Handler(live.Handler):
                 private_json(SETTINGS,{'hours':value})
                 result={'session_hours':value}
             elif action=='logout-all':
-                with lock:sessions.clear()
+                with lock:clear_sessions()
                 result={'message':'Se han cerrado todas las sesiones'}
             elif action=='primary':
                 raise ValueError('El cambio de rol desde la web no está disponible por seguridad. Usa en consola: sudo miura-panel-fleet primary o sudo miura-panel-fleet secondary')
