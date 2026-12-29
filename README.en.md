@@ -34,7 +34,7 @@ Miura Panel is a lightweight monitoring and optional remote administration dashb
 - **Local update from the web UI** ("Update this panel only"): same-origin, session and CSRF; the backend uses Unix socket `/run/server-dashboard-admin-update/trigger.sock` (group `sep-admin`, mode `0660`, `Accept=yes`, `MaxConnections=1`). `admin-update-trigger.py` validates `SO_PEERCRED` (`sep-admin` UID), reads exactly `START\n` and only starts `server-dashboard-admin-local-update.service`. No sudo, keeping `NoNewPrivileges` and empty capabilities.
 - **Deliberate limits**: Miura does **not** touch firewall (`nftables`/`ufw`/`iptables`), DNS, router or VPN configuration. A `--normal` install never downloads packages (`python3-psutil` and `openssl` must already be present).
 - **Conservative uninstaller**: uses the ownership manifest `/var/lib/server-dashboard/miura-owned.json` and only removes regular files whose hash, owner and mode match.
-- **Immutable releases**: GitHub Releases with SHA-256 and non-descending Pages manifests at <https://juanramonvf.github.io/miura-panel/updates/stable.json> (update feed serving the latest published release).
+- **Immutable releases**: GitHub Releases with SHA-256 and non-descending Pages manifests at <https://juanramonvf.github.io/miura-panel/updates/stable.json> (update feed serving the latest published release, currently `v1.0.53`).
 - **Test TLS fixture disabled by default**: only with `DASHBOARD_TEST_UPDATE_FIXTURE_DIR=/var/lib/server-dashboard/test-update-fixture`, bind exactly `127.0.0.1` and root-owned files does admin HTTPS (`127.0.0.1:8767`) serve fixed feed/installer/slow-redirect routes. The updater accepts a local test CA only under that exact configuration; normal mode requires HTTPS with a system CA and rejects arbitrary URLs and redirects outside the approved origin.
 
 ## Requirements
@@ -55,7 +55,7 @@ Development:
 
 ## Quick install (v1.0.53)
 
-Self-contained installer prepared for `v1.0.53` (`1845805` bytes, < 2 MiB; SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`; corresponds to the corrected local reproducible `v1.0.53` build):
+Self-contained `v1.0.53` installer, published on GitHub Releases as the official asset (`1845805` bytes, < 2 MiB; SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`):
 
 ```sh
 curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.53/install-spanish-empire-panel-v1.0.53.sh
@@ -64,7 +64,7 @@ sha256sum -c install-spanish-empire-panel-v1.0.53.sh.sha256
 sudo bash install-spanish-empire-panel-v1.0.53.sh --normal
 ```
 
-> **Release status:** direct download requires the maintainer to publish the `v1.0.53` release on GitHub Releases; if it is not published yet, download the latest available release from <https://github.com/juanramonvf/miura-panel/releases>.
+> **Release status:** `v1.0.53` is published on GitHub Releases as an immutable release on 2026-12-29, with installer SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`. The stable feed <https://juanramonvf.github.io/miura-panel/updates/stable.json> serves `v1.0.53` with that same SHA-256.
 
 On a new interactive TTY install, `--normal` offers a first-run wizard: it starts from loopback and lets you explicitly choose LAN candidates, WireGuard (`wg*`), ZeroTier (`zt*`) and individual Tailscale peers (`/32`, via `tailscale status --json`); it never offers the whole CGNAT range or Docker/virtual interfaces, and manual CIDR entry is available as a fallback. Optionally it configures HTTPS (local self-signed certificate, existing PEM or Let's Encrypt), creates the admin account and validates the endpoint before enabling `server-dashboard-admin.service`; it prints the exact URLs at the end. Without a TTY (or if skipped), the installer asks for no credentials and does not enable HTTPS; administration can be configured later with `sudo miura-panel-admin-setup` (local recovery: `--recover`).
 
@@ -161,7 +161,7 @@ Documented limitations (`docs/development/v1.0.52-docker-robustness.md`): defaul
 
 ## SSH fleet and web actions
 
-In `v1.0.53`, HTTPS administration keeps target/key management and SSH host-key fingerprint scanning and remote Docker (`docker-remote` with an operation allowlist and confirmation), and the header provides the update check:
+In `v1.0.53` (published release fixing issue #30, now closed), HTTPS administration keeps target/key management and SSH host-key fingerprint scanning and remote Docker (`docker-remote` with an operation allowlist and confirmation), and the header provides the update check:
 
 - **"Update this panel only" (`update-local`)**: works with an HTTPS session, CSRF and same-origin through the fixed Unix socket validated with `SO_PEERCRED` (no `sudo`).
 - **Header `↻` check button (`update-check`)**: works from the web UI without `sudo` or `systemctl`; it runs the official updater's bounded HTTPS check (`update.py` `check()`) in process and serves the updated status through `GET /panel-update.json` to both session and HTTPS guest according to the existing public allowlist. The result is stored with mode `0600` inside the `sep-admin` `StateDirectory`.
@@ -214,7 +214,7 @@ When testing code changes, build your own package and export `MIURA_INSTALLER_PA
 | [SECURITY.md](SECURITY.md) | Security model and private vulnerability reporting (ES/EN). |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Project community standards. |
 | [CHANGELOG.md](CHANGELOG.md) | Changes by version. |
-| [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md) | Current release notes. |
+| [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md) | `v1.0.53` release notes. |
 | [docs/release-migration.md](docs/release-migration.md) | Update and release migration contract. |
 | [docs/development/v1.0.53-admin-web-actions.md](docs/development/v1.0.53-admin-web-actions.md) | v1.0.53 web actions design, security and validation. |
 | [docs/development/v1.0.52-docker-robustness.md](docs/development/v1.0.52-docker-robustness.md) | v1.0.52 Docker design and limitations. |
