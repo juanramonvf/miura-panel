@@ -2,7 +2,7 @@
 
 > Las versiones anteriores a v1.0.48 están documentadas en las notas de versión `RELEASE_NOTES_v1.0.35.md` … `RELEASE_NOTES_v1.0.47.md`.
 
-## Unreleased
+## v1.0.55
 
 - **Lotes web de flota (`check` y `update-all`, issue #35)**: estos botones dejan de estar deshabilitados y ejecutan sobre la lista web de equipos autorizados de `sep-admin` mediante un socket Unix local fijo (`/run/server-dashboard-admin-fleet-trigger/trigger.sock`, `0660 root:sep-admin`) y un helper root acotado (`admin-fleet-trigger.py`, alias `server-dashboard-admin-fleet-trigger`) con `SO_PEERCRED` uid `sep-admin`, opcodes constantes `CHECK\n`/`UPDATE\n`, lectura máxima de 16 bytes y timeout de peer. El helper solo inicia por argv fijo `server-dashboard-admin-fleet-check.service` o `server-dashboard-admin-fleet-update.service`; no acepta comandos, unidades ni argumentos desde HTTP y no usa shell ni `sudo`.
 - **Unidades systemd nuevas**: `server-dashboard-admin-fleet-check.service` (`TimeoutStartSec=1800`) y `server-dashboard-admin-fleet-update.service` (`TimeoutStartSec=7200`) son oneshot ejecutadas como `sep-admin` con `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, `ProtectSystem=strict`, `ProtectHome=true`, `StateDirectory=spanish-empire-panel-admin` y `UnsetEnvironment=MIURA_ROOT_PREFIX`; el socket y la plantilla `server-dashboard-admin-fleet-trigger@.service` se ejecutan como root con capacidades acotadas y sin `[Install]` en los servicios de lote. El instalador las crea, valida, respalda, habilita/deshabilita el socket junto al de actualización local y las incluye en rollback y desinstalación.
