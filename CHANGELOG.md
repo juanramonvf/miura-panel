@@ -2,6 +2,14 @@
 
 > Las versiones anteriores a v1.0.48 están documentadas en las notas de versión `RELEASE_NOTES_v1.0.35.md` … `RELEASE_NOTES_v1.0.47.md`.
 
+## v1.0.54
+
+- Sesiones HTTPS persistentes que sobreviven a recargas (`F5`), cambios de servidor/origen y reinicios del servicio o proceso, respetando la duración configurada `session_hours` (1, 4, 12, 24 o 168 horas; caducidad absoluta desde el inicio de sesión y `Max-Age` de cookie coherente).
+- Almacén de sesiones persistido en el `StateDirectory` (`sessions.json` con modo `0600` y escritura atómica): guarda digests SHA-256 del token y la caducidad, y deriva el CSRF por HMAC-SHA256 con una clave aleatoria protegida `0600`; ni el token de sesión ni el CSRF se guardan en claro en disco. La carga se valida al arrancar, poda las sesiones caducadas, limita el almacén a 1000 sesiones y falla cerrado ante un fichero corrupto o inseguro sin tumbar el servicio.
+- Cookies de sesión aisladas por instancia (`sep_adm_<puerto>`) para evitar que paneles en el mismo host y puertos distintos se sobrescriban o borren la sesión al hacer logout; cookie host-only con `Secure`, `HttpOnly`, `Path=/` y `SameSite=Lax` para permitir la navegación de retorno desde otro equipo/origen sin renunciar a las guardas CSRF (`Origin`/`Sec-Fetch-Site` y `X-SEP-CSRF` obligatorios en cada POST).
+- Revocaciones persistentes tras reinicio al cerrar sesión, cerrar todas las sesiones, cambiar contraseña o correo y recuperar/resetear la contraseña; sanitizer de reportes CI actualizado para redactar también cookies `sep_adm_<puerto>` y nueva cobertura con pruebas sobre HTTPS real y `CookieJar` que incluyen un reinicio real del proceso del servicio.
+- Nota de actualización: al venir de `v1.0.53` o anterior hay que iniciar sesión una vez tras actualizar porque cambian el nombre de cookie y el almacén (antes en memoria); después la sesión persiste hasta su caducidad o revocación.
+
 ## v1.0.53
 
 - El botón `↻` de comprobación de actualización desde la cabecera funciona en proceso, sin `sudo` ni `systemctl`: ejecuta la comprobación HTTPS acotada del actualizador oficial (`update.py` `check()`) y sirve el estado actualizado por `GET /panel-update.json` a sesión e invitado HTTPS de la allowlist pública.

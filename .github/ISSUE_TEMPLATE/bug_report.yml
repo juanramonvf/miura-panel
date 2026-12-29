@@ -16,7 +16,7 @@ body:
     attributes:
       label: Versión de Miura Panel
       description: Copia el contenido de `version.json` o indica la versión del paquete instalado.
-      placeholder: '{"version": "1.0.53"}'
+      placeholder: '{"version": "1.0.54"}'
     validations:
       required: true
   - type: textarea
