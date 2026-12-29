@@ -64,7 +64,7 @@ class UpdateFixtureTests(unittest.TestCase):
 
     def test_header_failure_diagnostics_use_only_existing_authenticated_state_route(self):
         source = (ROOT / "admin-web.py").read_text(encoding="utf-8")
-        status = source[source.index("def status_of_unit(unit):"):source.index("def sudo_exact(")]
+        status = source[source.index("def status_of_unit(unit):"):source.index("def trigger_local_update():")]
         self.assertIn("ExecMainStatus", status)
         self.assertIn("SubState", status)
         get_handler = source[source.index("def do_GET(self):"):source.index("def do_POST(self):")]
@@ -74,6 +74,20 @@ class UpdateFixtureTests(unittest.TestCase):
         self.assertNotIn("/api/admin/state", public_allowlist,
                          "el detalle de servicio solo se sirve a sesión HTTPS autenticada")
         self.assertIn("X-SEP-CSRF", source[source.index("def _same_origin"):source.index("def do_GET(self):")])
+
+    def test_admin_web_removes_sudo_and_legacy_fleet_units(self):
+        source = (ROOT / "admin-web.py").read_text(encoding="utf-8")
+        self.assertNotIn("sudo_exact", source)
+        self.assertNotIn("'/usr/bin/sudo'", source)
+        post = source[source.index("def do_POST(self):"):]
+        for unit in (
+            "server-dashboard-admin-fleet-check.service",
+            "server-dashboard-admin-fleet-update.service",
+            "server-dashboard-update-check.service",
+            "server-dashboard-admin-primary.service",
+            "server-dashboard-admin-secondary.service",
+        ):
+            self.assertNotIn(unit, post)
 
     def test_root_trigger_accepts_only_dedicated_admin_peer_and_fixed_request(self):
         helper = (ROOT / "admin-update-trigger.py").read_text(encoding="utf-8")

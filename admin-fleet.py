@@ -7,6 +7,7 @@ import json
 import os
 import re
 import ipaddress
+import socket
 import subprocess
 import sys
 import time
@@ -24,6 +25,25 @@ LOCK = STATE / 'job.lock'
 SSH = '/usr/bin/ssh'
 UPDATER = Path('/usr/local/sbin/spanish-empire-panel-update')
 LEGACY_UPDATER = Path('/var/www/server-dashboard/update.py')
+LOCAL_UPDATE_SOCKET = '/run/server-dashboard-admin-update/trigger.sock'
+TRIGGER_REQUEST = b'START\n'
+TRIGGER_OK = b'OK\n'
+MAX_TRIGGER_REPLY = 32
+
+
+def trigger_local_update():
+    """Ask the fixed root-owned systemd socket helper to start local update."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(5)
+            client.connect(LOCAL_UPDATE_SOCKET)
+            client.sendall(TRIGGER_REQUEST)
+            client.shutdown(socket.SHUT_WR)
+            response = client.recv(MAX_TRIGGER_REPLY)
+    except OSError as exc:
+        raise ValueError('Socket de actualización local no disponible: ' + str(exc)) from exc
+    if response != TRIGGER_OK:
+        raise ValueError('Respuesta no válida del socket de actualización local')
 
 
 def safe_target(t):
@@ -234,11 +254,7 @@ def run(mode):
                     doc['local']['state'] = 'updating'
                     doc['message'] = 'Servidores remotos verificados; iniciando actualización local'
                     write_job(doc)
-                    proc = subprocess.run(['sudo', '-n', '/usr/bin/systemctl', 'start', '--no-block',
-                                           'server-dashboard-admin-local-update.service'],
-                                          capture_output=True, text=True, timeout=12)
-                    if proc.returncode:
-                        raise ValueError('No se pudo iniciar actualización local: ' + proc.stderr[-300:])
+                    trigger_local_update()
                     doc['state'] = 'local_pending'
                     doc['message'] = 'Actualización local iniciada; esperando confirmación del servicio'
                     add_event(doc, 'Actualización del servidor principal iniciada')

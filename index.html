@@ -1523,7 +1523,7 @@ async function checkPanelUpdateNow(){
     while(Date.now()-started<18000){
       await new Promise(res=>setTimeout(res,700));
       const now=await fetch('panel-update.json?_='+Date.now(),{cache:'no-store'}).then(x=>x.ok?x.json():null).catch(()=>null);
-      if(now&&Number(now.checked_at||0)>Number(before.checked_at||0)){await checkPanelVersion();showSepUpdateNotice(now.update_available?'Nueva versión detectada: v'+now.latest:'Comprobación terminada: Miura Panel está al día.');return;}
+      if(now&&Number(now.checked_at||0)>Number(before.checked_at||0)){await checkPanelVersion();showSepUpdateNotice(now.status==='error'?'No se pudo comprobar la actualización: '+(now.error||'error desconocido'):(now.update_available?'Nueva versión detectada: v'+now.latest:'Comprobación terminada: Miura Panel está al día.'));return;}
     }
     await checkPanelVersion();showSepUpdateNotice('La comprobación se ha iniciado. El resultado aparecerá en cuanto termine.');
   }catch(e){showSepUpdateNotice('No se pudo comprobar ahora: '+(e.message||e));}
