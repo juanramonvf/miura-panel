@@ -46,10 +46,67 @@ live.ADMIN_MODE=True
 fleet_spec=importlib.util.spec_from_file_location('sep_admin_fleet',str(WEB/'admin-fleet.py'))
 fleet=importlib.util.module_from_spec(fleet_spec)
 fleet_spec.loader.exec_module(fleet)
+def _load_updater_module():
+    """Carga update.py desde candidatos fijos y confinados al prefijo de prueba.
+
+    En instalación real update.py solo existe como alias sin extensión en
+    /usr/local/sbin (miura-panel-update y spanish-empire-panel-update); se usa
+    SourceFileLoader porque spec_from_file_location no reconoce ficheros sin .py.
+    """
+    from importlib.machinery import SourceFileLoader
+    candidates=[
+        Path(__file__).resolve().parent/'update.py',
+        rooted('/usr/local/sbin/miura-panel-update'),
+        rooted('/usr/local/sbin/spanish-empire-panel-update'),
+        WEB/'update.py',
+    ]
+    errors=[]
+    seen_candidates=set()
+    seen_resolved=set()
+    for path in candidates:
+        key=str(path)
+        if key in seen_candidates: continue
+        seen_candidates.add(key)
+        try:
+            resolved=path.resolve()
+        except OSError as exc:
+            errors.append(f'{path}: {exc}')
+            continue
+        if ROOT_PREFIX is not None and not resolved.is_relative_to(ROOT_PREFIX):
+            errors.append(f'{resolved}: fuera del prefijo MIURA_ROOT_PREFIX')
+            continue
+        if not resolved.is_file():
+            continue
+        if str(resolved) in seen_resolved:
+            continue
+        seen_resolved.add(str(resolved))
+        loader=SourceFileLoader('sep_updater',str(resolved))
+        spec=importlib.util.spec_from_loader('sep_updater',loader)
+        if spec is None:
+            errors.append(f'{resolved}: no se pudo crear el spec de carga')
+            continue
+        module=importlib.util.module_from_spec(spec)
+        try:
+            loader.exec_module(module)
+        except OSError as exc:
+            errors.append(f'{resolved}: {exc}')
+            continue
+        return module
+    raise RuntimeError(
+        'No se encontró el actualizador local en /usr/local/sbin '
+        '(miura-panel-update o spanish-empire-panel-update) ni junto a admin-web.py'
+        + (': ' + '; '.join(errors) if errors else '')
+    )
+
+
+updater=_load_updater_module()
 
 CONF=rooted('/etc/spanish-empire-panel/admin.json')
 CONFIG=rooted('/etc/server-dashboard.conf')
 ROOT=rooted('/var/lib/spanish-empire-panel-admin')
+updater.CONFIG=CONFIG
+updater.WEB=WEB
+PANEL_UPDATE_WEB=ROOT/'panel-update-web.json'
 KEY=ROOT/'id_ed25519'
 KNOWN=ROOT/'known_hosts'
 ACCOUNT=ROOT/'account.json'
@@ -83,6 +140,7 @@ SS=collections.defaultdict(list)
 sessions={}
 scans={}
 lock=threading.RLock()
+update_check_lock=threading.Lock()
 last_job_launch=[0.0]
 RESET_RATE=collections.defaultdict(list)
 # Solo equipos SSH previamente vinculados y con huella conocida, sin sondeos arbitrarios.
@@ -259,9 +317,42 @@ def status_of_unit(unit):
     except (OSError,subprocess.TimeoutExpired):return {}
 
 
-def sudo_exact(*args):
-    p=subprocess.run(['/usr/bin/sudo','-n',*args],capture_output=True,text=True,timeout=15)
-    if p.returncode:raise ValueError((p.stderr or p.stdout)[-450:] or 'Acción no autorizada')
+def read_effective_update_status():
+    best=None
+    for path in (WEB/'panel-update.json',PANEL_UPDATE_WEB):
+        try:
+            doc=json.loads(path.read_text(encoding='utf-8'))
+        except (OSError,ValueError,UnicodeError):
+            continue
+        if not isinstance(doc,dict):continue
+        at=doc.get('checked_at')
+        if not isinstance(at,(int,float)) or isinstance(at,bool):continue
+        if best is None or at>=best[0]:
+            best=(at,doc)
+    return best[1] if best else None
+
+
+def run_update_check():
+    """Consulta HTTPS de solo lectura del manifiesto público vía update.py check().
+
+    Sin sudo ni escritura en /var/www: el resultado se guarda en el
+    StateDirectory de sep-admin (compatible con ProtectSystem=strict).
+    """
+    if not update_check_lock.acquire(blocking=False):
+        raise ValueError('Ya hay una comprobación de versión en curso')
+    try:
+        prev=read_effective_update_status()
+        try:prev_at=max(0.0,float(prev.get('checked_at',0))) if prev else 0.0
+        except (TypeError,ValueError):prev_at=0.0
+        status=updater.check()
+        checked=status.get('checked_at',0)
+        if isinstance(checked,bool) or not isinstance(checked,(int,float)):checked=0
+        status['checked_at']=int(max(checked,int(prev_at)+1))
+        private_json(PANEL_UPDATE_WEB,status)
+        return status
+    finally:
+        update_check_lock.release()
+
 
 def trigger_local_update():
     """Ask the fixed root-owned systemd socket helper to start the one update unit."""
@@ -413,6 +504,10 @@ class Handler(live.Handler):
             return self._file('admin-reset.html','text/html; charset=utf-8')
         if path=='/api/admin/status':
             return self.send_json(200,{'ok':True,'authenticated':bool(s),'account':current_account()['email'] if s else '', 'smtp_enabled':SMTP.is_file()})
+        if path=='/panel-update.json':
+            status=read_effective_update_status()
+            if status is None:return super().do_GET()
+            return self.send_json(200,status)
         if path in ('/configuracion','/admin','/docker-ssh'):
             if not s:
                 login_target='/login?next='+urllib.parse.quote(path,safe='')
@@ -705,10 +800,7 @@ class Handler(live.Handler):
                 with lock:sessions.clear()
                 result={'message':'Se han cerrado todas las sesiones'}
             elif action=='primary':
-                target=data.get('enable')
-                if type(target) is not bool:raise ValueError('enable debe ser booleano')
-                sudo_exact('/usr/bin/systemctl','start','--no-block', 'server-dashboard-admin-primary.service' if target else 'server-dashboard-admin-secondary.service')
-                result={'started':'role-change'}
+                raise ValueError('El cambio de rol desde la web no está disponible por seguridad. Usa en consola: sudo miura-panel-fleet primary o sudo miura-panel-fleet secondary')
             elif action=='key':
                 if not KEY.is_file():
                     if KEY.with_suffix('.pub').exists():raise ValueError('Existe clave pública sin privada')
@@ -771,26 +863,24 @@ class Handler(live.Handler):
                 if len(new)==len(arr):raise ValueError('Destino no encontrado')
                 fleet.write_targets(new)
                 result={'targets':new,'note':'La clave remota no se revoca automáticamente'}
-            elif action in ('check','update-all','update-local','update-check'):
-                if action=='update-all' and not role():raise ValueError('Activa el modo servidor principal')
-                units={'check':'server-dashboard-admin-fleet-check.service',
-                       'update-all':'server-dashboard-admin-fleet-update.service',
-                       'update-local':'server-dashboard-admin-local-update.service',
-                       'update-check':'server-dashboard-update-check.service'}
+            elif action in ('check','update-all'):
+                command='miura-panel-fleet check' if action=='check' else 'miura-panel-fleet update'
+                raise ValueError('La acción de flota desde la web no está disponible. Usa en consola con tu usuario normal: '+command)
+            elif action=='update-local':
+                units={'update-local':'server-dashboard-admin-local-update.service'}
                 with lock:
                     if time.monotonic()-last_job_launch[0]<3:
                         raise ValueError('Ya se ha iniciado otra operación; espera unos segundos')
-                    for unit in units.values():
-                        if status_of_unit(unit).get('ActiveState') in ('activating','active','reloading'):
-                            raise ValueError('Ya existe una comprobación o actualización en curso')
+                    if status_of_unit(units['update-local']).get('ActiveState') in ('activating','active','reloading'):
+                        raise ValueError('Ya existe una actualización local en curso')
                     if action=='update-local':trigger_local_update()
-                    else:sudo_exact('/usr/bin/systemctl','start','--no-block',units[action])
-                    # Una comprobación global debe refrescar también el estado usado por la cabecera principal.
-                    if action=='check':
-                        try:sudo_exact('/usr/bin/systemctl','start','--no-block','server-dashboard-update-check.service')
-                        except subprocess.CalledProcessError:pass
                     last_job_launch[0]=time.monotonic()
                 result={'started':action}
+            elif action=='update-check':
+                checked=run_update_check()
+                result={'checked':True,'status':checked.get('status','error'),'checked_at':checked.get('checked_at',0),
+                        'current':checked.get('current'),'latest':checked.get('latest'),
+                        'update_available':bool(checked.get('update_available'))}
             else:raise ValueError('Operación desconocida')
             self.send_json(200,{'ok':True,**result})
         except (ValueError,KeyError,AssertionError,subprocess.TimeoutExpired,subprocess.CalledProcessError,OSError,smtplib.SMTPException) as e:

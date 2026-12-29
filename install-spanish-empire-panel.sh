@@ -2185,7 +2185,7 @@ for line in open(sys.argv[1], encoding='utf-8'):
     key, sep, value = line.strip().partition('=')
     if sep:
         cfg[key.strip()] = value.strip().strip('"').strip("'")
-print(cfg.get('DASHBOARD_PORT', '8766'), cfg.get('DASHBOARD_BIND_IP', '127.0.0.1'), cfg.get('DASHBOARD_ALLOWED_NETWORKS', '127.0.0.0/8'))
+print(cfg.get('DASHBOARD_PORT', '8766'), cfg.get('DASHBOARD_HTTP_BIND_IP', cfg.get('DASHBOARD_BIND_IP', '127.0.0.1')), cfg.get('DASHBOARD_ALLOWED_NETWORKS', '127.0.0.0/8'))
 PYNETCONF
 )"
   printf 'Accesos HTTP de solo lectura:\n  http://127.0.0.1:%s/ (loopback)\n' "$HTTP_PORT"
@@ -2237,7 +2237,7 @@ PYADMINPORT
   fi
   if ((${#SELECTED_ACCESS_ROWS[@]}==0)); then
     if [[ "$HTTP_BIND" == '127.0.0.1' || "$HTTP_BIND" == 'localhost' || "$HTTP_BIND" == '::1' ]]; then
-      printf 'Diagnóstico HTTP: el panel solo escucha en loopback (%s:%s). Para acceso desde red, configura DASHBOARD_BIND_IP con una interfaz autorizada y añade su red a DASHBOARD_ALLOWED_NETWORKS.\n' "$HTTP_BIND" "$HTTP_PORT"
+      printf 'Diagnóstico HTTP: el panel solo escucha en loopback (%s:%s). Para acceso desde red, configura DASHBOARD_HTTP_BIND_IP con una interfaz autorizada y añade su red a DASHBOARD_ALLOWED_NETWORKS.\n' "$HTTP_BIND" "$HTTP_PORT"
     elif [[ "$ALLOWED_NETWORKS_VALUE" != '127.0.0.0/8' ]]; then
       printf 'Diagnóstico HTTP: el bind %s:%s no coincide con ninguna interfaz local detectada o la allowlist (%s) no autoriza al cliente; revisa ambos valores antes de probar desde otra red.\n' "$HTTP_BIND" "$HTTP_PORT" "$ALLOWED_NETWORKS_VALUE"
     fi

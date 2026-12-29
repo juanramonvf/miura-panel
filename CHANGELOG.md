@@ -2,9 +2,15 @@
 
 > Las versiones anteriores a v1.0.48 están documentadas en las notas de versión `RELEASE_NOTES_v1.0.35.md` … `RELEASE_NOTES_v1.0.47.md`.
 
-## Unreleased
+## v1.0.53
 
-- Nuevas pruebas unitarias para la validación de claves públicas y nombres de host en `fleet.py`, sin conexiones SSH.
+- El botón `↻` de comprobación de actualización desde la cabecera funciona en proceso, sin `sudo` ni `systemctl`: ejecuta la comprobación HTTPS acotada del actualizador oficial (`update.py` `check()`) y sirve el estado actualizado por `GET /panel-update.json` a sesión e invitado HTTPS de la allowlist pública.
+- La comprobación y actualización por lotes de flota y el cambio de rol principal desde la web quedan deshabilitados en la interfaz con explicación y alternativa CLI; el backend rechaza esas peticiones con HTTP 400 y mensaje explícito sin invocar `sudo` ni `systemctl` (corrige el fallo documentado del issue #30).
+- Eliminado `sudo_exact` de `admin-web.py` y el `sudo -n systemctl` residual de `admin-fleet.py`; este último usa ahora el socket fijo de actualización local ya existente (`SO_PEERCRED` + `START\n`). La acción `update-local` conserva su flujo seguro.
+- La cabecera muestra el error real cuando la comprobación de versión devuelve `status: error`, en lugar de indicar que el panel está al día.
+- El diagnóstico final del instalador usa `DASHBOARD_HTTP_BIND_IP` (con respaldo de solo lectura para la clave legacy) y Dependabot agrupa las actualizaciones de `github-actions` para evitar desajustes entre `init` y `analyze`.
+- Nuevas pruebas unitarias para la validación de claves públicas y nombres de host en `fleet.py`, sin conexiones SSH, y regresiones de las acciones web, el socket de actualización local y la interfaz de `v1.0.53`.
+- Corregida la carga del módulo actualizador en `admin-web.py` para la disposición real del instalador: `update.py` no se copia a `/var/www/server-dashboard`, por lo que se carga desde `/usr/local/sbin/miura-panel-update` o `/usr/local/sbin/spanish-empire-panel-update` con `SourceFileLoader` (y confinado a `MIURA_ROOT_PREFIX` en pruebas), manteniendo el respaldo junto a `admin-web.py`/árbol web. Nuevas regresiones realistas sin `WEB/update.py` en `tests/test_admin_actions_v1053.py`.
 
 ## v1.0.52
 

@@ -36,7 +36,7 @@ Miura Panel es un panel ligero para servidores Debian/Ubuntu con systemd: VPS, h
 - **Actualización local desde la web** («Actualizar solo este panel»): same-origin, sesión y CSRF; el backend usa el socket Unix `/run/server-dashboard-admin-update/trigger.sock` (grupo `sep-admin`, modo `0660`, `Accept=yes`, `MaxConnections=1`). El helper `admin-update-trigger.py` valida `SO_PEERCRED` (UID de `sep-admin`), lee exactamente `START\n` y solo inicia `server-dashboard-admin-local-update.service`. Sin sudo, conservando `NoNewPrivileges` y capabilities vacías.
 - **Límites deliberados**: Miura **no** toca firewall (`nftables`/`ufw`/`iptables`), DNS, router ni configuración VPN. En instalación `--normal` no descarga paquetes (`python3-psutil` y `openssl` deben estar presentes previamente).
 - **Desinstalador conservador**: usa el manifiesto de propiedad `/var/lib/server-dashboard/miura-owned.json` y solo elimina archivos regulares con hash, propietario y modo coincidentes.
-- **Releases inmutables**: GitHub Releases con SHA-256 y manifiestos Pages no descendentes en <https://juanramonvf.github.io/miura-panel/updates/stable.json> (sirviendo `1.0.52`).
+- **Releases inmutables**: GitHub Releases con SHA-256 y manifiestos Pages no descendentes en <https://juanramonvf.github.io/miura-panel/updates/stable.json> (feed de actualización que sirve la última release publicada).
 - **Fixture TLS de test desactivada por defecto**: solo con `DASHBOARD_TEST_UPDATE_FIXTURE_DIR=/var/lib/server-dashboard/test-update-fixture`, bind exactamente `127.0.0.1` y ficheros root-owned se sirven rutas fijas de feed/installer/redirect lento en admin HTTPS (`127.0.0.1:8767`). El updater acepta CA local de test solo con esa configuración exacta; el modo normal exige HTTPS con CA del sistema y no permite URLs arbitrarias ni redirects fuera del origen aprobado.
 
 ## Requisitos
@@ -55,16 +55,18 @@ Desarrollo:
 - `bash`, `sha256sum`, `systemd-analyze` para empaquetado.
 - `node` opcional para las pruebas JavaScript de `tests/test_frontend_refresh.py` (se omiten limpiamente si falta).
 
-## Instalación rápida (v1.0.52)
+## Instalación rápida (v1.0.53)
 
-Instalador autocontenido publicado (`1.844.051` bytes, < 2 MiB; SHA-256 `8c1c8c296df773f089df0b7e3184f638556a388aafd5b8bfb159db4d5afbc219`):
+Instalador autocontenido preparado para `v1.0.53` (`1845805` bytes, < 2 MiB; SHA-256 `00b5a6dbdc4bf00b70fd4f7024c9f3ba792714b7fda92019cb8071691a91fa3a`; corresponde a la build reproducible local de `v1.0.53` corregida):
 
 ```sh
-curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.52/install-spanish-empire-panel-v1.0.52.sh
-curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.52/install-spanish-empire-panel-v1.0.52.sh.sha256
-sha256sum -c install-spanish-empire-panel-v1.0.52.sh.sha256
-sudo bash install-spanish-empire-panel-v1.0.52.sh --normal
+curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.53/install-spanish-empire-panel-v1.0.53.sh
+curl -fLO https://github.com/juanramonvf/miura-panel/releases/download/v1.0.53/install-spanish-empire-panel-v1.0.53.sh.sha256
+sha256sum -c install-spanish-empire-panel-v1.0.53.sh.sha256
+sudo bash install-spanish-empire-panel-v1.0.53.sh --normal
 ```
+
+> **Estado de la release:** la descarga directa requiere que el mantenedor haya publicado la release `v1.0.53` en GitHub Releases; si aún no está publicada, descarga la última release disponible desde <https://github.com/juanramonvf/miura-panel/releases>.
 
 En una instalación nueva interactiva con TTY, `--normal` ofrece un asistente de primer arranque: parte de loopback y permite elegir explícitamente candidatos LAN, WireGuard (`wg*`), ZeroTier (`zt*`) y peers individuales Tailscale (`/32`, mediante `tailscale status --json`); nunca ofrece CGNAT completo ni Docker/virtuales, y permite introducir CIDR manuales como alternativa. Opcionalmente configura HTTPS (certificado local autofirmado, PEM existente o Let's Encrypt) creando la cuenta administradora y validando el endpoint antes de activar `server-dashboard-admin.service`; al terminar muestra las URL exactas. Sin TTY (o si se omite), el instalador no pide credenciales ni activa HTTPS y la administración puede configurarse después con `sudo miura-panel-admin-setup` (recuperación local: `--recover`).
 
@@ -98,10 +100,10 @@ rm -rf -- "$DEMO_ROOT"
 
 ### Vía B: instalador aislado con `MIURA_ROOT_PREFIX`
 
-El artefacto `dist/install-spanish-empire-panel-v1.0.52.sh` está versionado en el repositorio:
+El artefacto `dist/install-spanish-empire-panel-v1.0.53.sh` está versionado en el repositorio:
 
 ```sh
-MIURA_ROOT_PREFIX=/tmp/miura-test-root bash dist/install-spanish-empire-panel-v1.0.52.sh --normal
+MIURA_ROOT_PREFIX=/tmp/miura-test-root bash dist/install-spanish-empire-panel-v1.0.53.sh --normal
 # o --demo
 ```
 
@@ -113,7 +115,7 @@ En este modo el instalador usa `systemctl --root` solo para preparar enlaces de 
 - Comprobar sin aplicar: `miura-panel-update --check` (imprime JSON con el estado; solo escribe estado en disco si se ejecuta como root: `sudo miura-panel-update --check`). `--fleet-apply` es interno para flota/unidad de actualización; sin argumentos aplica con confirmación.
 - Las actualizaciones conservan `/etc/server-dashboard.conf`, certificados, credenciales (hash/salt), redes y estado de unidades; no repiten el asistente ni piden credenciales.
 - Contrato: manifiesto JSON por HTTPS (máximo 64 KiB, `MAX_MANIFEST = 65536`, claves `version`, `installer`, `sha256`) y verificación de SHA-256 y `bash -n` antes de ejecutar el instalador. No se admiten credenciales en URL ni redirects fuera del origen aprobado.
-- **Límite de tamaño**: `update.py` actual admite hasta 8 MiB (`MAX_INSTALLER`), pero la política de release (`package_release.py`, `MAX_LEGACY_INSTALLER`) exige instalador ≤ 2 MiB para mantener compatibilidad con paneles que aún usan el actualizador v1.0.34 (cuyo límite real era 2 MiB). Ver [docs/release-migration.md](docs/release-migration.md) y [RELEASE_NOTES_v1.0.52.md](RELEASE_NOTES_v1.0.52.md).
+- **Límite de tamaño**: `update.py` actual admite hasta 8 MiB (`MAX_INSTALLER`), pero la política de release (`package_release.py`, `MAX_LEGACY_INSTALLER`) exige instalador ≤ 2 MiB para mantener compatibilidad con paneles que aún usan el actualizador v1.0.34 (cuyo límite real era 2 MiB). Ver [docs/release-migration.md](docs/release-migration.md) y [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md).
 
 ## Desinstalación
 
@@ -159,20 +161,17 @@ El instalador incluye las unidades `server-dashboard-docker-action.service`, `se
 
 Limitaciones documentadas (`docs/development/v1.0.52-docker-robustness.md`): `ReadWritePaths` por defecto abarca `/srv` y `/opt` (otras raíces Compose requieren drop-in systemd); solo existen las 4 estrategias de backup indicadas; las migraciones de datos que fallan tras recrear requieren recuperación manual; la matriz ARM64/Debian 12 depende de los runners y entornos disponibles.
 
-## Flota SSH y acciones web: estado en v1.0.52
+## Flota SSH y acciones web
 
-En la administración HTTPS funcionan la gestión de destinos/claves y escaneo de huella SSH, el Docker remoto (`docker-remote` con allowlist de operaciones y confirmación) y «Actualizar solo este panel» (socket Unix seguro con `SO_PEERCRED`).
+En `v1.0.53` la administración HTTPS mantiene la gestión de destinos/claves y escaneo de huella SSH y el Docker remoto (`docker-remote` con allowlist de operaciones y confirmación), y la cabecera incorpora la comprobación de actualización:
 
-En cambio, **4 acciones de la interfaz fallan cerradas** en v1.0.52 con un aviso de error HTTP 400 JSON y no modifican el sistema:
+- **«Actualizar solo este panel» (`update-local`)**: funciona con sesión HTTPS, CSRF y same-origin mediante el socket Unix fijo con `SO_PEERCRED` (sin `sudo`).
+- **Botón `↻` de comprobar nueva versión (`update-check`)**: funciona desde la web sin `sudo` ni `systemctl`; ejecuta en proceso la comprobación HTTPS acotada del actualizador oficial (`update.py` `check()`) y sirve el estado actualizado por `GET /panel-update.json` a sesión e invitado HTTPS según la allowlist pública existente. El resultado se guarda en modo `0600` en el `StateDirectory` de `sep-admin`.
+- **Destinos SSH/claves y Docker remoto**: siguen disponibles como antes y quedan vinculados a los destinos del estado de `sep-admin`.
+- **«Comprobar todos», «Actualizar todos», «★ Designar como principal» y «Quitar rol principal»**: aparecen deshabilitados con explicación en la interfaz. El backend rechaza cualquier petición directa a `check`, `update-all` o `primary` con HTTP 400 y un mensaje explícito, sin invocar `sudo` ni `systemctl`. En `v1.0.52` esas acciones fallaban al apuntar a unidades inexistentes; en `v1.0.53` quedan bloqueadas de forma explícita y ya no existe `sudo_exact`. Si la comprobación de versión falla, la cabecera muestra el error real en lugar de «está al día».
+- **Sin cambios de seguridad**: `sep-admin` sigue sin sudoers y se mantienen `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, `ProtectSystem=strict` y la allowlist IPv4 fail-closed. No hay unidades systemd ni helpers root nuevos.
 
-| Acción web | Unidad que intenta lanzar |
-|---|---|
-| «Comprobar todos» (`check`) | `server-dashboard-admin-fleet-check.service` |
-| «Actualizar todos» (`update-all`, requiere rol principal activo) | `server-dashboard-admin-fleet-update.service` |
-| «★ Designar como principal» / «Quitar rol principal» (`primary`) | `server-dashboard-admin-primary.service` / `server-dashboard-admin-secondary.service` |
-| Botón `↻` de cabecera (`update-check`, visible con sesión HTTPS) | `server-dashboard-update-check.service` (también intentado por `check`) |
-
-Causa técnica: `admin-web.py` llama a `sudo_exact()` (`/usr/bin/sudo -n systemctl start --no-block ...`) sobre unidades que nunca fueron definidas en ningún instalador del repositorio. `sep-admin` no tiene sudoers y la unidad tiene `NoNewPrivileges=true` y `RestrictSUIDSGID=true`; el fallo es cerrado, no hay escalada de privilegios ni cambios en el sistema y no existe fallback a `admin-fleet.py`. Además, el `except subprocess.CalledProcessError` de `admin-web.py` no captura el `ValueError` real. Conclusión estática basada en código e historial git, no probada sobre una instancia real en ejecución. **No añadas permisos sudoers a `sep-admin` ni quites `NoNewPrivileges` como solución**; la corrección está planificada en [ROADMAP.md](ROADMAP.md).
+La deuda de diseño seguro para ofrecer lotes de flota o cambio de rol desde la web está en [ROADMAP.md](ROADMAP.md) (issue #35). **No añadas permisos sudoers a `sep-admin` ni quites `NoNewPrivileges`.**
 
 Alternativas verificadas por consola:
 
@@ -205,7 +204,7 @@ python3 -m pip install -r requirements.txt
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 ```
 
-Para probar cambios de código, construye un paquete propio y exporta `MIURA_INSTALLER_PATH`/`MIURA_MANIFEST_PATH` antes de lanzar los tests (detalles y comandos exactos en [CONTRIBUTING.md](CONTRIBUTING.md)). En entornos con `nosuid`, la suite completa falla en `chmod 2770`/setgid aunque el código sea correcto; sin `node` se omiten limpiamente las pruebas JS. Los resultados reales medidos aquí y un subconjunto reproducible en verde están en [docs/lanzamiento-2026-12-28.md](docs/lanzamiento-2026-12-28.md). Los tests privilegiados con `sudo` y la integración systemd/TLS/SSH se ejecutan solo en CI o VMs desechables.
+Para probar cambios de código, construye un paquete propio y exporta `MIURA_INSTALLER_PATH`/`MIURA_MANIFEST_PATH` antes de lanzar los tests (detalles y comandos exactos en [CONTRIBUTING.md](CONTRIBUTING.md)). En entornos con `nosuid`, la suite completa falla en `chmod 2770`/setgid aunque el código sea correcto; sin `node` se omiten limpiamente las pruebas JS. Los resultados reales medidos aquí y un subconjunto reproducible en verde están en [docs/lanzamiento-2026-12-28.md](docs/lanzamiento-2026-12-28.md). Las regresiones de `v1.0.53` (acciones web sin `sudo`, socket de actualización local, UI deshabilitada y validación de entradas de `fleet.py`) están en `tests/test_admin_actions_v1053.py`, `tests/test_update_fixture.py` y `tests/test_fleet_input_validation.py`; el detalle de la validación está en [docs/development/v1.0.53-admin-web-actions.md](docs/development/v1.0.53-admin-web-actions.md). Los tests privilegiados con `sudo` y la integración systemd/TLS/SSH se ejecutan solo en CI o VMs desechables.
 
 ## Documentación
 
@@ -217,8 +216,9 @@ Para probar cambios de código, construye un paquete propio y exporta `MIURA_INS
 | [SECURITY.md](SECURITY.md) | Modelo de seguridad y reporte privado de vulnerabilidades (ES/EN). |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Normas de convivencia del proyecto. |
 | [CHANGELOG.md](CHANGELOG.md) | Cambios por versión. |
-| [RELEASE_NOTES_v1.0.52.md](RELEASE_NOTES_v1.0.52.md) | Notas de la release actual. |
+| [RELEASE_NOTES_v1.0.53.md](RELEASE_NOTES_v1.0.53.md) | Notas de la release actual. |
 | [docs/release-migration.md](docs/release-migration.md) | Contrato de actualización y migración de releases. |
+| [docs/development/v1.0.53-admin-web-actions.md](docs/development/v1.0.53-admin-web-actions.md) | Diseño, seguridad y validación de las acciones web de v1.0.53. |
 | [docs/development/v1.0.52-docker-robustness.md](docs/development/v1.0.52-docker-robustness.md) | Diseño y limitaciones Docker de v1.0.52. |
 | [docs/development/v1.0.51-unit-state-rollback.md](docs/development/v1.0.51-unit-state-rollback.md) | Estado de unidades y rollback en v1.0.51. |
 | [AGENTS.md](AGENTS.md) | Guía operativa del repositorio, también para agentes de IA. |

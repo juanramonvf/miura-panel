@@ -6,24 +6,24 @@ Este documento separa hechos del estado publicado y propuestas en evaluación. *
 
 La última release publicada incluye panel HTTP de solo lectura con allowlist fail-closed, administración HTTPS opcional (`sep-admin`), actualización local web segura por socket Unix con `SO_PEERCRED`, gestión SSH de flota con `sep-fleet`, gestión Docker opcional con backups verificados y recuperación manual ante migraciones fallidas, instalador autocontenido con rollback y desinstalador conservador por manifiesto de propiedad.
 
-## Prioridad 1 — siguiente versión correctiva propuesta
+La preparación local de `v1.0.53` (pendiente de revisión, CI y publicación del tag por el mantenedor) incorpora la corrección mínima del issue #30 descrita abajo.
 
-Resolver las 4 acciones de la interfaz de `admin-web.py` que en `v1.0.52` llaman a `sudo_exact()` (`/usr/bin/sudo -n systemctl start ...`) sobre unidades que no existen en ningún instalador del historial:
+## Prioridad 1 — corrección mínima implementada y deuda de diseño
 
-- `check` («Comprobar todos») → `server-dashboard-admin-fleet-check.service`.
-- `update-all` («Actualizar todos») → `server-dashboard-admin-fleet-update.service` (además exige rol principal activo en `fleet-role.json`).
-- `primary` («Designar como principal» / «Quitar rol principal») → `server-dashboard-admin-primary.service` / `server-dashboard-admin-secondary.service`.
-- `update-check` (botón `↻`) → `server-dashboard-update-check.service` (también intentado por `check`).
+La corrección mínima del issue #30 está implementada en la preparación local de `v1.0.53`:
 
-Hoy fallan cerradas con HTTP 400 y aviso en la UI, sin modificar el sistema. Diseño recomendado para la corrección:
+- `update-check` (botón `↻`) funciona en proceso, sin `sudo` ni `systemctl`, reutilizando la consulta HTTPS acotada de `update.py` `check()` y sirviendo el estado actualizado en `GET /panel-update.json` con escritura `0600` en el `StateDirectory` de `sep-admin`.
+- Las acciones web de lotes de flota (`check`, `update-all`) y cambio de rol (`primary`) se rechazan explícitamente en el backend con HTTP 400 y mensaje que remite a la CLI; en la interfaz los botones quedan deshabilitados con explicación.
+- Eliminados `sudo_exact` y el `except subprocess.CalledProcessError` inalcanzable de `admin-web.py`, y sustituido el `sudo -n systemctl` residual de `admin-fleet.py` por el socket fijo de actualización local existente.
+- Tests de regresión en `tests/test_admin_actions_v1053.py` y `tests/test_update_fixture.py`.
 
-- **Eliminar la dependencia de `sudo` para `sep-admin`.** No se añadirán reglas sudoers ni se quitará `NoNewPrivileges`. `update-check` debería resolverse como lectura local en proceso de `panel-update.json` o mediante una consulta acotada sin privilegios, tras auditar la propuesta previa no integrada.
-- **Trabajos de flota y rol mediante un mecanismo root acotado**: socket systemd/helper fijo con `SO_PEERCRED` y opcode constante, similar al de `update-local`; o, mientras no exista backend seguro, desactivar u ocultar temporalmente los botones en la UI con un mensaje honesto y alternativa CLI.
-- Corregir `except subprocess.CalledProcessError` en `admin-web.py` (no captura el `ValueError` real que lanza `sudo_exact`).
-- Eliminar el uso residual de `sudo -n systemctl` en `admin-fleet.py` en el camino `update`.
-- Añadir tests de regresión que levanten la instalación real en un prefijo temporal y verifiquen que todo botón habilitado en la UI tiene un backend ejecutable.
+**Deuda restante (issue #35)**: decidir explícitamente si se ofrece o se retira formalmente la ejecución web de lotes sobre la lista de flota web (`sep-admin`) y el cambio de rol, eliminando en su caso los restos de esas vistas. Si se ofrece:
 
-También se propone decidir y documentar la política de `dist/` en futuras releases: mantener actualizados el instalador y el manifiesto de ejemplo versionados, o depender explícitamente de `MIURA_*_PATH` en CI.
+- Debe hacerse mediante helper/socket root fijo con `SO_PEERCRED` y opcodes constantes sobre unidades systemd definidas en el instalador, con `job.json` funcional y sin sudoers para `sep-admin`.
+- Nunca deben añadirse reglas sudoers a `sep-admin` ni quitarse `NoNewPrivileges` o `RestrictSUIDSGID`.
+- Hay que aclarar y documentar la convivencia de las dos listas de destinos: la lista de la web (`admin-fleet.py`, estado de `sep-admin`) y la lista por usuario de la CLI (`fleet.py`, en el home del usuario), que hoy son almacenes distintos.
+
+También se propone mantener actualizada la política de `dist/` en futuras releases: los artefactos `v1.0.52` están verificados byte a byte con la release oficial; los de `v1.0.53` se construyeron localmente de forma reproducible y su SHA-256 local debe verificarse contra el asset oficial tras publicar el tag.
 
 ## Prioridad 2 — documentación y adopción
 
