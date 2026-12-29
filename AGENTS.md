@@ -73,14 +73,14 @@ Guía operativa para agentes y colaboradores que trabajen en este repositorio. L
 | `admin-update-trigger.py` | Helper de trigger con `SO_PEERCRED` y opcode fijo `START\n`. |
 | `version.json` | Fuente de verdad de la versión (`{"version": "X.Y.Z"}`). |
 | `index.html`, `admin.html`, `admin-login.html`, `admin-reset.html`, `sep-logo.png` | Frontend estático sin build. |
-| `tests/` | 27 `test_*.py` (~236 métodos `test_` en conteo estático) y `tests/integration/systemd_tls_ssh.py`. |
+| `tests/` | 29 `test_*.py` (252 métodos `test_` en conteo estático) y `tests/integration/systemd_tls_ssh.py`. |
 | `scripts/ci/run_unittest.py` | Runner de tests con reporte sanitizado/redacción de secretos. |
 | `scripts/release/` | `package_release.py`, `preflight_github_release.py`, `release_draft.py`, `validate_release_workflow_run.py`, `verify_published_release.py`, `build_pages_manifest.py`. |
 | `.github/` | Workflows (`validate.yml`, `ci.yml`, `release.yml`, `pages-after-release.yml`), `dependabot.yml`, `ISSUE_TEMPLATE/` (`bug_report.yml`, `feature_request.yml`, `config.yml`) y `pull_request_template.md`. |
-| `dist/` | Instaladores y manifiestos históricos versionados hasta `v1.0.51` + ejemplos; incluye también `install-spanish-empire-panel-v1.0.52.sh` (+`.sha256`) y `miura-panel-update-manifest.v1.0.52.example.json` (+`.sha256`), verificados byte a byte con el release oficial `v1.0.52`. Ejemplos de manifiesto: genérico `miura-panel-update-manifest.example.json` (`v1.0.35`) y `.v1.0.36`–`.v1.0.50` (no hay ejemplo `.v1.0.51`). |
+| `dist/` | Instaladores y manifiestos históricos versionados hasta `v1.0.51` + ejemplos; incluye `install-spanish-empire-panel-v1.0.52.sh` (+`.sha256`) y `miura-panel-update-manifest.v1.0.52.example.json` (+`.sha256`), verificados byte a byte con el release oficial `v1.0.52`, y los 4 artefactos de `v1.0.53` (`install-spanish-empire-panel-v1.0.53.sh` +`.sha256`, `miura-panel-update-manifest.v1.0.53.example.json` +`.sha256`), construidos localmente de forma reproducible en la preparación de `v1.0.53`; su SHA-256 local debe verificarse contra el asset oficial tras publicar el tag `v1.0.53`. Ejemplos de manifiesto: genérico `miura-panel-update-manifest.example.json` (`v1.0.35`), `.v1.0.36`–`.v1.0.50` y `.v1.0.52`–`.v1.0.53` (no hay ejemplo `.v1.0.51`). |
 | `artifacts/` | Evidencias históricas `v1.0.47` y `v1.0.48` (`artifacts/e2e-v1.0.47/INFORME.md`, etc.). |
-| `RELEASE_NOTES_v1.0.35.md` … `RELEASE_NOTES_v1.0.52.md` | Notas de versión. |
-| `CHANGELOG.md` | Cubre `v1.0.48`–`v1.0.52`, con nota que enlaza las notas de versión anteriores (`v1.0.35`–`v1.0.47`). |
+| `RELEASE_NOTES_v1.0.35.md` … `RELEASE_NOTES_v1.0.53.md` | Notas de versión. |
+| `CHANGELOG.md` | Cubre `v1.0.48`–`v1.0.53`, con nota que enlaza las notas de versión anteriores (`v1.0.35`–`v1.0.47`). |
 | `README.md`, `README.en.md` | Guía completa en español e inglés: instalación, demo local, administración diferida, actualización, pruebas, desinstalación, seguridad y Docker. |
 | `CONTRIBUTING.md` | Flujo de contribución, entorno, dos modos de tests, límites del entorno y reglas de seguridad/compatibilidad. |
 | `SECURITY.md` | Modelo de seguridad y reporte privado de vulnerabilidades (ES/EN). |
@@ -129,7 +129,7 @@ Hay dos modos de ejecución:
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/release/package_release.py \
   "$(python3 -c 'import json;print(json.load(open("version.json"))["version"])')" \
   /tmp/miura-release-package
-export MIURA_INSTALLER_PATH=/tmp/miura-release-package/install-spanish-empire-panel-v1.0.52.sh
+export MIURA_INSTALLER_PATH=/tmp/miura-release-package/install-spanish-empire-panel-v1.0.53.sh
 export MIURA_MANIFEST_PATH=/tmp/miura-release-package/miura-panel-update-manifest.json
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/run_unittest.py --run --start-directory tests --report-file /tmp/miura-test-failures.txt
 # Alternativa estándar con las mismas variables exportadas:
@@ -138,7 +138,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_frontend_refresh tests.test_update_fixture -v
 ```
 
-2. **Modo artefactos fijados en `dist/` (sin variables `MIURA_*`)**: los tests localizan `dist/install-spanish-empire-panel-v1.0.52.sh` y `dist/miura-panel-update-manifest.v1.0.52.example.json`. Es útil para validar los artefactos publicados, pero **no** para probar fuentes modificadas sin exportar `MIURA_*` (fallaría aunque el cambio sea correcto):
+2. **Modo artefactos fijados en `dist/` (sin variables `MIURA_*`)**: los tests localizan `dist/install-spanish-empire-panel-v1.0.53.sh` y `dist/miura-panel-update-manifest.v1.0.53.example.json`. Es útil para validar los artefactos preparados/publicados, pero **no** para probar fuentes modificadas sin exportar `MIURA_*` (fallaría aunque el cambio sea correcto):
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v \
@@ -162,7 +162,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v \
 - `.github/workflows/validate.yml`: matriz nativa x86_64 (`ubuntu-24.04`) y ARM64 (`ubuntu-24.04-arm`), Python 3.12, instalación con `python -m pip install --disable-pip-version-check -r requirements.txt` (`psutil`), `openssh-server`, `openssl`, `curl`, `python3-psutil`, `policy-rc.d` para bloquear arranque de servicios, compilación/sintaxis, `package_release.py`, suite completa con `MIURA_INSTALLER_PATH`/`MIURA_MANIFEST_PATH`, regresiones privilegiadas, integración systemd/TLS/SSH y CodeQL `security-extended` (Python). Artefactos de CI `miura-release-package-<arch>` con retención de 2 días.
 - `.github/workflows/ci.yml` (`Miura CI`): se dispara en `push` y `pull_request` a `main` y en `workflow_dispatch`; delega en `validate.yml`.
 - `.github/workflows/release.yml` (`Miura immutable release`): **no** se dispara en `pull_request` (evita duplicar la matriz/CodeQL en cada PR); solo en `push` de tags `v*` y en `workflow_dispatch` de recuperación (`publish_release` / `publish_pages_only`).
-- `.github/dependabot.yml`: PRs mensuales de `github-actions` (límite 5, sin auto-merge). Mantén el pinning de actions por SHA: nunca pongas tags sin SHA para actions nuevas.
+- `.github/dependabot.yml`: PRs mensuales de `github-actions` agrupados en un único PR (límite 5, sin auto-merge) para evitar desajustes entre acciones relacionadas como `codeql-action/init` y `analyze`. Mantén el pinning de actions por SHA: nunca pongas tags sin SHA para actions nuevas.
 - `.github/workflows/pages-after-release.yml` (`workflow_run` success de push de tag): publica manifiestos `stable.json` no descendentes y versionados inmutables en Pages, protegido por el entorno `github-pages`.
 
 ### Flujo de release (NO ejecutar sin autorización expresa)
@@ -187,8 +187,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v \
 
 - **NO producción ni despliegues sin autorización explícita**: prohibido instalar/actualizar/desinstalar en hosts reales, reiniciar o tocar unidades systemd del host, crear/borrar usuarios o grupos reales, modificar sudoers, firewall (`nftables`/`ufw`/`iptables`), router, VPN, DNS, nginx, Docker de producción o servicios comerciales sin autorización expresa de la tarea. Miura por diseño **no toca firewall, DNS ni router**.
 - **NO publicar ni hacer `git push`** (ni de ramas ni de tags), crear releases, subir assets, reemplazar tags ni re-subir artefactos de una versión ya publicada (releases inmutables en GitHub), ni tocar GitHub Pages manualmente fuera del flujo oficial. Tampoco cambiar de rama ni hacer merge sin petición expresa. Un tag/release publicado **nunca** se reemplaza.
-- **NO modificar** `install-spanish-empire-panel.sh`, `build-installer.sh` ni las 21 fuentes empaquetables salvo tarea de código o versionado autorizada: preserva la integridad respecto a la release `v1.0.52` y su SHA oficial (`dist/install-spanish-empire-panel-v1.0.52.sh` es byte a byte el artefacto oficial). Si en una tarea futura autorizada se añade un archivo al payload, actualiza de forma coherente las tres listas: `FILES` en `build-installer.sh`, `ALLOWED` en `scripts/release/package_release.py` y `EXPECTED_PAYLOAD` en `tests/test_release_artifacts.py`, además de sus tests.
-- **NO «reparar» acciones de flota web concediendo sudoers a `sep-admin` ni quitando `NoNewPrivileges`** (ni `RestrictSUIDSGID`): el fallo actual de esas 4 acciones es cerrado y no escala privilegios; la corrección debe seguir el patrón de mínimo privilegio (socket/helper root acotado con `SO_PEERCRED` y opcode fijo, o lectura local sin privilegios).
+- **NO modificar** `install-spanish-empire-panel.sh`, `build-installer.sh` ni las 21 fuentes empaquetables salvo tarea de código o versionado autorizada: preserva la integridad respecto a la versión preparada en este árbol (`v1.0.53` en la preparación local) y a la release oficial `v1.0.52` (`dist/install-spanish-empire-panel-v1.0.52.sh` es byte a byte el artefacto oficial). Si en una tarea futura autorizada se añade un archivo al payload, actualiza de forma coherente las tres listas: `FILES` en `build-installer.sh`, `ALLOWED` en `scripts/release/package_release.py` y `EXPECTED_PAYLOAD` en `tests/test_release_artifacts.py`, además de sus tests.
+- **NO conceder sudoers a `sep-admin` ni quitar `NoNewPrivileges`** (ni `RestrictSUIDSGID`) como solución a acciones web: en `v1.0.53` no hay `sudo` en `admin-web.py` ni en `admin-fleet.py`, los lotes de flota y el cambio de rol web se rechazan explícitamente sin invocar `sudo` ni `systemctl`, y `update-local`/`update-check` funcionan sin privilegios. Cualquier recuperación futura de lotes/rol web debe seguir el patrón de mínimo privilegio (helper/socket root fijo con `SO_PEERCRED` y opcodes constantes) y está pendiente de decisión de diseño en el issue #35. Tampoco se usa `sudo` en pruebas salvo entorno aislado autorizado.
 - **NO ejecutar en el host local** instaladores sin `MIURA_ROOT_PREFIX` en ruta temporal, ni pruebas privilegiadas/integración fuera de entornos aislados autorizados. Las salidas generadas por pruebas van a `/tmp` (subdirectorio temporal propio fuera del checkout, p. ej. `/tmp/miura-...`), nunca ensuciando `dist/` o `artifacts/` salvo que la tarea pida actualizar evidencias/artefactos versionados.
 - **NO leer, imprimir ni escribir secretos**, tokens, contraseñas, claves privadas, cookies o enlaces con credenciales en archivos, salidas, commits o logs (`.gitignore` ya excluye `.env*`, `*.pem`, `*.key`, `*.sqlite*`, etc.). No leer `/etc/spanish-empire-panel/admin.json`, claves SSH ni credenciales de otros servicios.
 - **Alcance limitado al repositorio indicado**: no tocar otros proyectos del mismo servidor, servicios del sistema (proxy web, contenedores, DNS, almacenamiento en red, orquestadores de agentes ni servicios comerciales) ni worktrees ubicados fuera de este clon (incluidos worktrees antiguos marcados `prunable`: no limpiarlos ni tocarlos sin autorización explícita del propietario).
