@@ -25,6 +25,7 @@ LOCK = STATE / 'job.lock'
 SSH = '/usr/bin/ssh'
 UPDATER = Path('/usr/local/sbin/spanish-empire-panel-update')
 LEGACY_UPDATER = Path('/var/www/server-dashboard/update.py')
+ROLE = Path('/var/www/server-dashboard/fleet-role.json')
 LOCAL_UPDATE_SOCKET = '/run/server-dashboard-admin-update/trigger.sock'
 TRIGGER_REQUEST = b'START\n'
 TRIGGER_OK = b'OK\n'
@@ -182,10 +183,35 @@ def add_event(doc, message, name='', level='info'):
     write_job(doc)
 
 
+def is_principal():
+    try:
+        return json.loads(ROLE.read_text(encoding='utf-8')).get('role') == 'principal'
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
+def job_in_progress() -> bool:
+    """Check the job lock without creating or leaving it held."""
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
+    fd = os.open(str(LOCK), flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
+
 def run(mode):
     assert mode in ('check', 'update')
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with LOCK.open('a+') as lf:
+        os.fchmod(lf.fileno(), 0o600)
         try: fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError: raise SystemExit('Ya hay una operación en curso')
         doc = {'run_id': str(time.time_ns()), 'state': 'running', 'mode': mode,
@@ -195,7 +221,7 @@ def run(mode):
         add_event(doc, 'Iniciada ' + ('comprobación' if mode == 'check' else 'actualización') + ' de la flota')
         try:
             ts = targets()
-            if mode == 'update' and not json.loads(Path('/var/www/server-dashboard/fleet-role.json').read_text()).get('role') == 'principal':
+            if mode == 'update' and not is_principal():
                 raise ValueError('Este servidor no está designado principal')
             doc['items'] = [{'name': t['name'], 'host': t['host'], 'state': 'queued'} for t in ts]
             doc['total_targets'] = len(ts)

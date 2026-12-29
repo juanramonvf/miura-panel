@@ -23,6 +23,8 @@ PURGE_DATA = (*DATA, *DATA_FILES)
 CONFIG_PATH = "/etc/server-dashboard.conf"
 UNITS = ("server-dashboard-web.service", "server-dashboard-collector.service",
          "server-dashboard-collector.timer", "server-dashboard-admin.service",
+         "server-dashboard-admin-fleet-check.service", "server-dashboard-admin-fleet-update.service",
+         "server-dashboard-admin-fleet-trigger.socket", "server-dashboard-admin-fleet-trigger@.service",
          "server-dashboard-admin-local-update.service", "server-dashboard-admin-update-trigger.socket",
          "server-dashboard-admin-update-trigger@.service",
          "server-dashboard-docker-action.service", "server-dashboard-docker-updates.service",
@@ -31,7 +33,8 @@ ALIASES = ("server-dashboard-collect.py", "server-dashboard-live.py", "server-da
            "miura-panel-admin-setup", "sep-admin-fleet.py", "miura-panel-fleet",
            "miura-panel-fleet-docker", "spanish-empire-panel-fleet-receiver",
            "server-dashboard-docker-action.py", "server-dashboard-docker-updates.py",
-           "miura-panel-update", "spanish-empire-panel-update", "server-dashboard-admin-update-trigger", "miura-panel-uninstall")
+           "miura-panel-update", "spanish-empire-panel-update", "server-dashboard-admin-update-trigger",
+           "server-dashboard-admin-fleet-trigger", "miura-panel-uninstall")
 WEB_FILES = ("version.json", "index.html", "admin.html", "admin-login.html", "admin-reset.html",
              "assets/sep-logo.png", "collect.py", "live.py", "admin-web.py", "admin-setup.py",
              "admin-fleet.py", "fleet.py", "fleet-docker.py", "fleet-receiver.py",
@@ -299,22 +302,31 @@ def run(purge=False):
 
 def _stop_trigger_instances():
     """Stop only actual trigger instances; never pass a template to systemctl."""
-    pattern = "server-dashboard-admin-update-trigger@*.service"
-    try:
-        listing = subprocess.run(
-            ["systemctl", "list-units", "--all", "--type=service", "--no-legend",
-             "--plain", pattern],
-            capture_output=True, text=True, timeout=10, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return
-    if listing.returncode:
-        return
-    for line in listing.stdout.splitlines():
-        fields = line.split()
-        if not fields:
+    patterns = ("server-dashboard-admin-update-trigger@*.service",
+                "server-dashboard-admin-fleet-trigger@*.service")
+    stopped = set()
+    for pattern in patterns:
+        try:
+            listing = subprocess.run(
+                ["systemctl", "list-units", "--all", "--type=service", "--no-legend",
+                 "--plain", pattern],
+                capture_output=True, text=True, timeout=10, check=False)
+        except (OSError, subprocess.TimeoutExpired):
             continue
-        name = fields[0]
-        if re.fullmatch(r"server-dashboard-admin-update-trigger@[A-Za-z0-9_.-]+\.service", name):
+        if listing.returncode:
+            continue
+        for line in listing.stdout.splitlines():
+            fields = line.split()
+            if not fields:
+                continue
+            name = fields[0]
+            if not re.fullmatch(
+                    r"server-dashboard-admin-(?:update|fleet)-trigger@[A-Za-z0-9_.-]+\.service",
+                    name):
+                continue
+            if name in stopped:
+                continue
+            stopped.add(name)
             subprocess.run(["systemctl", "stop", name],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

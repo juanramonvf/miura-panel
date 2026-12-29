@@ -36,6 +36,10 @@ MANAGED_UNITS = (
     "server-dashboard-docker-updates.service",
     "server-dashboard-docker-updates.timer",
     "server-dashboard-admin.service",
+    "server-dashboard-admin-fleet-check.service",
+    "server-dashboard-admin-fleet-update.service",
+    "server-dashboard-admin-fleet-trigger.socket",
+    "server-dashboard-admin-fleet-trigger@.service",
     "server-dashboard-admin-local-update.service",
     "server-dashboard-admin-update-trigger.socket",
     "server-dashboard-admin-update-trigger@.service",
@@ -63,6 +67,7 @@ BACKUP_PATHS = PERSISTENT_PATHS + UNIT_PATHS + (
     "usr/local/sbin/miura-panel-update",
     "usr/local/sbin/spanish-empire-panel-update",
     "usr/local/sbin/server-dashboard-admin-update-trigger",
+    "usr/local/sbin/server-dashboard-admin-fleet-trigger",
     "usr/local/sbin/miura-panel-uninstall",
     "usr/local/sbin/uninstall-server-dashboard.sh",
 )
@@ -958,6 +963,7 @@ def restore_unit_states(root: os.PathLike[str] | str, backup: os.PathLike[str] |
                 "server-dashboard-web.service", "server-dashboard-admin.service",
                 "server-dashboard-collect.timer", "server-dashboard-collector.timer",
                 "server-dashboard-admin-update-trigger.socket",
+                "server-dashboard-admin-fleet-trigger.socket",
                 "server-dashboard-docker-action.service", "server-dashboard-docker-updates.timer",
             }
             action = "restart" if unit in restart_units else "start"

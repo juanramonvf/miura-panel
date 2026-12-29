@@ -221,41 +221,47 @@ class AdminWebActionsTests(unittest.TestCase):
         handler.do_GET()
         return captured
 
-    def test_blocked_web_batches_and_role_reject_explicitly_without_sudo_systemctl_or_unit_status(self) -> None:
+    def test_role_stays_cli_blocked_and_fleet_actions_use_fixed_socket_without_sudo(self) -> None:
         self.assertFalse(hasattr(self.module, "sudo_exact"))
-        cases = (
-            ("check", {}, "miura-panel-fleet check", True),
-            ("update-all", {}, "miura-panel-fleet update", True),
-            ("primary", {"enable": True}, "sudo miura-panel-fleet primary", False),
-            ("primary", {"enable": False}, "sudo miura-panel-fleet secondary", False),
-        )
         with patch.object(self.module.subprocess, "run",
                           side_effect=AssertionError("no subprocess allowed")), \
                 patch.object(self.module, "status_of_unit",
                              side_effect=AssertionError("status_of_unit must not run")), \
                 patch.object(self.module, "trigger_local_update",
-                             side_effect=AssertionError("trigger must not run")), \
+                             side_effect=AssertionError("trigger_local_update must not run")), \
+                patch.object(self.module, "trigger_fleet_action") as fleet_trigger, \
+                patch.object(self.module.fleet, "job_in_progress", return_value=False), \
                 patch.object(self.module.socket, "socket",
                              side_effect=AssertionError("socket must not open")):
-            for action, payload, expected, is_fleet in cases:
-                with self.subTest(action=action, payload=payload):
-                    captured = self._post(action, payload)
+            for payload in ({"enable": True}, {"enable": False}):
+                with self.subTest(action="primary", payload=payload):
+                    captured = self._post("primary", payload)
                     self.assertEqual(len(captured), 1)
                     code, body = captured[0]
                     self.assertEqual(code, 400)
                     self.assertIs(body["ok"], False)
                     message = body["error"]
-                    self.assertIn(expected, message)
-                    if is_fleet:
-                        self.assertNotIn("sudo", message)
-                    else:
-                        self.assertIn("sudo miura-panel-fleet primary", message)
-                        self.assertIn("sudo miura-panel-fleet secondary", message)
+                    self.assertIn("sudo miura-panel-fleet primary", message)
+                    self.assertIn("sudo miura-panel-fleet secondary", message)
+            fleet_trigger.assert_not_called()
+            self.module.ROLE.write_text('{"role":"principal"}', encoding="utf-8")
+            for action, expected in (("check", "check"), ("update-all", "update-all")):
+                with self.subTest(action=action):
+                    self.module.last_fleet_launch[0] = 0.0
+                    fleet_trigger.reset_mock()
+                    captured = self._post(action, {})
+                    self.assertEqual(len(captured), 1)
+                    code, body = captured[0]
+                    self.assertEqual(code, 200)
+                    self.assertEqual(body, {"ok": True, "started": expected})
+                    fleet_trigger.assert_called_once_with(expected)
 
-    def test_blocked_and_local_routes_require_authenticated_same_origin_csrf(self) -> None:
+    def test_protected_and_local_routes_require_authenticated_same_origin_csrf(self) -> None:
         guarded_local = AssertionError("trigger_local_update must not run")
+        guarded_fleet = AssertionError("trigger_fleet_action must not run")
         guarded_check = AssertionError("run_update_check must not run")
         with patch.object(self.module, "trigger_local_update", side_effect=guarded_local), \
+                patch.object(self.module, "trigger_fleet_action", side_effect=guarded_fleet), \
                 patch.object(self.module, "run_update_check", side_effect=guarded_check), \
                 patch.object(self.module, "status_of_unit",
                              side_effect=AssertionError("status_of_unit must not run")), \
@@ -263,18 +269,20 @@ class AdminWebActionsTests(unittest.TestCase):
                              side_effect=AssertionError("no subprocess allowed")), \
                 patch.object(self.module.socket, "socket",
                              side_effect=AssertionError("socket must not open")):
-            for action in ("update-local", "update-check"):
+            for action in ("update-local", "update-check", "check", "update-all"):
                 with self.subTest(no_cookie=action):
                     captured = self._post(action, include_cookie=False)
                     self.assertEqual(captured[0][0], 401)
-            for action in ("update-local", "update-check", "check"):
+            for action in ("update-local", "update-check", "check", "update-all"):
                 with self.subTest(wrong_csrf=action):
                     captured = self._post(action, csrf_value="wrong")
                     self.assertEqual(captured[0][0], 403)
                     self.assertIn("Token CSRF inválido", captured[0][1]["error"])
-            captured = self._post("update-check", origin="https://evil.invalid")
-            self.assertEqual(captured[0][0], 403)
-            self.assertEqual(captured[0][1]["error"], "Origen rechazado")
+            for action in ("update-check", "check", "update-all"):
+                with self.subTest(origin=action):
+                    captured = self._post(action, origin="https://evil.invalid")
+                    self.assertEqual(captured[0][0], 403)
+                    self.assertEqual(captured[0][1]["error"], "Origen rechazado")
 
     def test_update_check_runs_in_process_and_serves_fresh_status_for_guest_and_admin(self) -> None:
         base_at = int(time.time()) + 100
@@ -459,12 +467,17 @@ class AdminFleetSocketTests(unittest.TestCase):
 
 
 class AdminUiV1053Tests(unittest.TestCase):
-    def test_admin_html_disables_fleet_and_role_web_controls(self) -> None:
+    def test_admin_html_keeps_role_cli_only_and_rehabilitates_fleet_controls_by_state(self) -> None:
         html = (ROOT / "admin.html").read_text(encoding="utf-8")
-        self.assertIn('<button id="checkAll" disabled', html)
-        self.assertIn('<button id="updateAll" class="gold" disabled', html)
-        self.assertIn("$('#checkAll').disabled=true", html)
-        self.assertIn("$('#updateAll').disabled=true", html)
+        self.assertNotIn('<button id="checkAll" disabled', html)
+        self.assertNotIn('<button id="updateAll" class="gold" disabled', html)
+        self.assertIn('<button id="setPrincipal" class="gold" disabled', html)
+        self.assertIn('<button id="unsetPrincipal" disabled', html)
+        self.assertIn("$('#setPrincipal').disabled=true", html)
+        self.assertNotIn("$('#checkAll').disabled=true", html)
+        self.assertNotIn("$('#updateAll').disabled=true", html)
+        self.assertIn("$('#checkAll').disabled=busy", html)
+        self.assertIn("$('#updateAll').disabled=busy||!isPrincipal", html)
         self.assertIn("miura-panel-fleet check", html)
         self.assertIn("miura-panel-fleet update", html)
         self.assertIn("sudo miura-panel-fleet primary", html)

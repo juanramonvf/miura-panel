@@ -19,14 +19,32 @@ class UninstallSafetyTests(unittest.TestCase):
         self.assertIn("server-dashboard-admin-update-trigger.socket", installer)
         self.assertIn("server-dashboard-admin-update-trigger@.service", installer)
         self.assertIn("admin-update-trigger.py", installer)
+        for unit in (
+            "server-dashboard-admin-fleet-check.service",
+            "server-dashboard-admin-fleet-update.service",
+            "server-dashboard-admin-fleet-trigger.socket",
+            "server-dashboard-admin-fleet-trigger@.service",
+        ):
+            self.assertIn(unit, installer)
+        self.assertIn("admin-fleet-trigger.py", installer)
+        self.assertIn("server-dashboard-admin-fleet-trigger", installer)
         self.assertNotIn("SUDOERS_TMP=", installer)
         self.assertIn("rm -- \"$LEGACY_SUDOERS\"", installer)
         self.assertIn("ExecStart=/usr/bin/python3 /usr/local/sbin/spanish-empire-panel-update --fleet-apply", installer)
 
     def test_uninstaller_allowlists_socket_trigger_resources(self):
-        self.assertIn("server-dashboard-admin-update-trigger.socket", MODULE.UNITS)
-        self.assertIn("server-dashboard-admin-update-trigger@.service", MODULE.UNITS)
+        for unit in (
+            "server-dashboard-admin-update-trigger.socket",
+            "server-dashboard-admin-update-trigger@.service",
+            "server-dashboard-admin-fleet-check.service",
+            "server-dashboard-admin-fleet-update.service",
+            "server-dashboard-admin-fleet-trigger.socket",
+            "server-dashboard-admin-fleet-trigger@.service",
+        ):
+            self.assertIn(unit, MODULE.UNITS)
         self.assertIn("/usr/local/sbin/server-dashboard-admin-update-trigger", MODULE.OWNED_PATHS)
+        self.assertIn("/usr/local/sbin/server-dashboard-admin-fleet-trigger", MODULE.OWNED_PATHS)
+        self.assertIn("server-dashboard-admin-fleet-trigger", MODULE.ALIASES)
 
     def test_rollback_rebinds_the_admin_trigger_socket_after_daemon_reload(self):
         installer = (ROOT / "install-spanish-empire-panel.sh").read_text()
@@ -34,6 +52,7 @@ class UninstallSafetyTests(unittest.TestCase):
         self.assertIn('upgrade_state.py" restore-unit-state', block)
         helper = (ROOT / "upgrade_state.py").read_text(encoding="utf-8")
         self.assertIn('"server-dashboard-admin-update-trigger.socket"', helper)
+        self.assertIn('"server-dashboard-admin-fleet-trigger.socket"', helper)
         self.assertIn('"server-dashboard-collect.timer"', helper)
         self.assertIn('"server-dashboard-collector.timer"', helper)
         self.assertIn('_systemctl(None, action, unit)', helper)
@@ -43,11 +62,16 @@ class UninstallSafetyTests(unittest.TestCase):
         installer = (ROOT / "install-spanish-empire-panel.sh").read_text()
         block = installer.split("BACKUP_PATHS=(", 1)[1].split("\n)", 1)[0]
         for path in (
+            "etc/systemd/system/server-dashboard-admin-fleet-check.service",
+            "etc/systemd/system/server-dashboard-admin-fleet-update.service",
+            "etc/systemd/system/server-dashboard-admin-fleet-trigger.socket",
+            "etc/systemd/system/server-dashboard-admin-fleet-trigger@.service",
             "etc/systemd/system/server-dashboard-admin-local-update.service",
             "etc/systemd/system/server-dashboard-admin-update-trigger.socket",
             "etc/systemd/system/server-dashboard-admin-update-trigger@.service",
             "etc/sudoers.d/server-dashboard-admin-update",
             "usr/local/sbin/server-dashboard-admin-update-trigger",
+            "usr/local/sbin/server-dashboard-admin-fleet-trigger",
         ):
             self.assertIn(path, block)
 
@@ -206,24 +230,42 @@ class UninstallSafetyTests(unittest.TestCase):
             MODULE.plan({"files": {}, "created_users": ["www-data"], "created_groups": ["docker"]})
 
     def test_trigger_instances_are_stopped_without_template_operand(self):
-        listing = types.SimpleNamespace(
+        update_listing = types.SimpleNamespace(
             returncode=0,
             stdout="server-dashboard-admin-update-trigger@abc123.service loaded active running\n"
+                   "server-dashboard-admin-update-trigger@../evil.service loaded active running\n"
+                   "server-dashboard-admin-update-trigger@bad;rm.service loaded active running\n"
                    "other.service loaded active running\n",
         )
+        fleet_listing = types.SimpleNamespace(
+            returncode=0,
+            stdout="server-dashboard-admin-fleet-trigger@def456.service loaded active running\n"
+                   "server-dashboard-admin-fleet-trigger@bad name.service loaded active running\n",
+        )
         def fake_run(*args, **kwargs):
-            return listing if args and "list-units" in args[0] else types.SimpleNamespace(returncode=0)
+            if args and "list-units" in args[0]:
+                pattern = args[0][-1]
+                if "fleet-trigger" in pattern:
+                    return fleet_listing
+                return update_listing
+            return types.SimpleNamespace(returncode=0)
 
         with patch.object(MODULE.subprocess, "run", side_effect=fake_run) as run:
             MODULE._stop_trigger_instances()
-        self.assertEqual(run.call_count, 2)
-        list_call, stop_call = (call.args[0] for call in run.call_args_list)
-        self.assertIn("list-units", list_call)
-        self.assertIn("server-dashboard-admin-update-trigger@*.service", list_call)
-        self.assertEqual(stop_call, ["systemctl", "stop",
-                                     "server-dashboard-admin-update-trigger@abc123.service"])
+        self.assertEqual(run.call_count, 4)
+        commands = [call.args[0] for call in run.call_args_list]
+        list_calls = [cmd for cmd in commands if "list-units" in cmd]
+        stop_calls = [cmd for cmd in commands if "stop" in cmd]
+        self.assertEqual(len(list_calls), 2)
+        self.assertIn("server-dashboard-admin-update-trigger@*.service", list_calls[0])
+        self.assertIn("server-dashboard-admin-fleet-trigger@*.service", list_calls[1])
+        self.assertEqual(stop_calls, [
+            ["systemctl", "stop", "server-dashboard-admin-update-trigger@abc123.service"],
+            ["systemctl", "stop", "server-dashboard-admin-fleet-trigger@def456.service"],
+        ])
         source = (ROOT / "miura-uninstall.py").read_text(encoding="utf-8")
         self.assertIn('if "@" in unit:', source)
+        self.assertIn(r"server-dashboard-admin-(?:update|fleet)-trigger@[A-Za-z0-9_.-]+\.service", source)
 
 if __name__ == "__main__":
     unittest.main()

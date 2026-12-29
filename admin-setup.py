@@ -75,6 +75,7 @@ CERT=ROOT/'admin.crt'
 KEY=ROOT/'admin.key'
 SERVICE='server-dashboard-admin.service'
 UPDATE_TRIGGER_SOCKET='server-dashboard-admin-update-trigger.socket'
+FLEET_TRIGGER_SOCKET='server-dashboard-admin-fleet-trigger.socket'
 WEB=rooted('/var/www/server-dashboard')
 STATUS=WEB/'admin-status.json'
 STATUS_MODE=0o640
@@ -528,10 +529,13 @@ def activate_admin(bind,port):
         check_https_ready(bind,port)
         run('/usr/bin/systemctl','--root',str(ROOT_PREFIX),'enable',SERVICE,timeout=30)
         run('/usr/bin/systemctl','--root',str(ROOT_PREFIX),'enable',UPDATE_TRIGGER_SOCKET,timeout=30)
+        run('/usr/bin/systemctl','--root',str(ROOT_PREFIX),'enable',FLEET_TRIGGER_SOCKET,timeout=30)
         return
     run('/usr/bin/systemctl','daemon-reload')
     run('/usr/bin/systemctl','enable',UPDATE_TRIGGER_SOCKET)
     run('/usr/bin/systemctl','restart',UPDATE_TRIGGER_SOCKET)
+    run('/usr/bin/systemctl','enable',FLEET_TRIGGER_SOCKET)
+    run('/usr/bin/systemctl','restart',FLEET_TRIGGER_SOCKET)
     run('/usr/bin/systemctl','restart' if MARK.exists() else 'start',SERVICE)
     try:
         check_https_ready(bind,port)
@@ -539,6 +543,7 @@ def activate_admin(bind,port):
     except Exception:
         run('/usr/bin/systemctl','disable','--now',SERVICE)
         run('/usr/bin/systemctl','disable','--now',UPDATE_TRIGGER_SOCKET)
+        run('/usr/bin/systemctl','disable','--now',FLEET_TRIGGER_SOCKET)
         raise
 
 
