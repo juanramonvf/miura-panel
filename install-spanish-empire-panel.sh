@@ -171,7 +171,7 @@ import pathlib, shutil, sys, tarfile
 allowed = {
     'version.json', 'index.html', 'admin.html', 'admin-login.html', 'admin-reset.html', 'sep-logo.png',
     'collect.py', 'live.py', 'admin-web.py', 'admin-setup.py', 'admin-fleet.py', 'fleet.py', 'upgrade_state.py',
-    'fleet-docker.py', 'fleet-receiver.py', 'docker-action.py', 'docker-updates.py', 'update.py', 'miura-uninstall.py', 'admin-update-trigger.py', 'network_access.py',
+    'fleet-docker.py', 'fleet-receiver.py', 'docker-action.py', 'docker-updates.py', 'update.py', 'miura-uninstall.py', 'admin-update-trigger.py', 'admin-fleet-trigger.py', 'network_access.py',
 }
 dest = pathlib.Path(sys.argv[2])
 with tarfile.open(sys.argv[1], 'r:gz') as bundle:
@@ -473,6 +473,7 @@ for rel in \
   usr/local/sbin/server-dashboard-collect.py usr/local/sbin/server-dashboard-live.py \
   usr/local/sbin/server-dashboard-admin.py usr/local/sbin/miura-panel-admin-setup \
   usr/local/sbin/server-dashboard-admin-update-trigger \
+  usr/local/sbin/server-dashboard-admin-fleet-trigger \
   usr/local/sbin/sep-admin-fleet.py usr/local/sbin/miura-panel-fleet \
   usr/local/sbin/miura-panel-fleet-docker usr/local/sbin/spanish-empire-panel-fleet-receiver \
   usr/local/sbin/server-dashboard-docker-action.py usr/local/sbin/server-dashboard-docker-updates.py \
@@ -487,6 +488,10 @@ for rel in \
   etc/systemd/system/server-dashboard-docker-updates.service \
   etc/systemd/system/server-dashboard-docker-updates.timer \
   etc/systemd/system/server-dashboard-admin.service \
+  etc/systemd/system/server-dashboard-admin-fleet-check.service \
+  etc/systemd/system/server-dashboard-admin-fleet-update.service \
+  etc/systemd/system/server-dashboard-admin-fleet-trigger.socket \
+  'etc/systemd/system/server-dashboard-admin-fleet-trigger@.service' \
   etc/systemd/system/server-dashboard-admin-local-update.service \
   etc/systemd/system/server-dashboard-admin-update-trigger.socket \
   'etc/systemd/system/server-dashboard-admin-update-trigger@.service'; do
@@ -877,6 +882,10 @@ managed = {
     'etc/systemd/system/server-dashboard-docker-updates.service',
     'etc/systemd/system/server-dashboard-docker-updates.timer',
     'etc/systemd/system/server-dashboard-admin.service',
+    'etc/systemd/system/server-dashboard-admin-fleet-check.service',
+    'etc/systemd/system/server-dashboard-admin-fleet-update.service',
+    'etc/systemd/system/server-dashboard-admin-fleet-trigger.socket',
+    'etc/systemd/system/server-dashboard-admin-fleet-trigger@.service',
     'etc/systemd/system/server-dashboard-admin-local-update.service',
     'etc/systemd/system/server-dashboard-admin-update-trigger.socket',
     'etc/systemd/system/server-dashboard-admin-update-trigger@.service',
@@ -895,6 +904,7 @@ managed = {
     'usr/local/sbin/miura-panel-update',
     'usr/local/sbin/spanish-empire-panel-update',
     'usr/local/sbin/server-dashboard-admin-update-trigger',
+    'usr/local/sbin/server-dashboard-admin-fleet-trigger',
     'usr/local/sbin/miura-panel-uninstall',
     'usr/local/sbin/uninstall-server-dashboard.sh',
 }
@@ -1286,7 +1296,7 @@ PY
 
 FILES=(index.html admin.html admin-login.html admin-reset.html sep-logo.png version.json)
 for file in "${FILES[@]}"; do [[ -f "$SCRIPT_DIR/$file" ]] || fail "Falta archivo del panel: $file"; done
-PY_FILES=(collect.py live.py admin-web.py admin-setup.py admin-update-trigger.py admin-fleet.py fleet.py fleet-docker.py fleet-receiver.py docker-action.py docker-updates.py update.py miura-uninstall.py network_access.py upgrade_state.py)
+PY_FILES=(collect.py live.py admin-web.py admin-setup.py admin-update-trigger.py admin-fleet-trigger.py admin-fleet.py fleet.py fleet-docker.py fleet-receiver.py docker-action.py docker-updates.py update.py miura-uninstall.py network_access.py upgrade_state.py)
 for file in "${PY_FILES[@]}"; do [[ -f "$SCRIPT_DIR/$file" ]] || fail "Falta archivo de aplicación: $file"; done
 mkdir -p "$BACKUPS" "$WEB" "$BIN" "$STATE"
 mkdir -p "$(root_path var/lib/miura-panel-status)"
@@ -1370,6 +1380,10 @@ BACKUP_PATHS=(
   etc/systemd/system/server-dashboard-docker-updates.service
   etc/systemd/system/server-dashboard-docker-updates.timer
   etc/systemd/system/server-dashboard-admin.service
+  etc/systemd/system/server-dashboard-admin-fleet-check.service
+  etc/systemd/system/server-dashboard-admin-fleet-update.service
+  etc/systemd/system/server-dashboard-admin-fleet-trigger.socket
+  'etc/systemd/system/server-dashboard-admin-fleet-trigger@.service'
   etc/systemd/system/server-dashboard-admin-local-update.service
   etc/systemd/system/server-dashboard-admin-update-trigger.socket
   'etc/systemd/system/server-dashboard-admin-update-trigger@.service'
@@ -1386,6 +1400,7 @@ BACKUP_PATHS=(
   usr/local/sbin/miura-panel-update
   usr/local/sbin/spanish-empire-panel-update
   usr/local/sbin/server-dashboard-admin-update-trigger
+  usr/local/sbin/server-dashboard-admin-fleet-trigger
   usr/local/sbin/miura-panel-uninstall
 )
 if [[ -z "$LEGACY_ADMIN_ALIAS_SNAPSHOT" ]]; then
@@ -1438,6 +1453,10 @@ managed = {
     'etc/systemd/system/server-dashboard-docker-updates.service',
     'etc/systemd/system/server-dashboard-docker-updates.timer',
     'etc/systemd/system/server-dashboard-admin.service',
+    'etc/systemd/system/server-dashboard-admin-fleet-check.service',
+    'etc/systemd/system/server-dashboard-admin-fleet-update.service',
+    'etc/systemd/system/server-dashboard-admin-fleet-trigger.socket',
+    'etc/systemd/system/server-dashboard-admin-fleet-trigger@.service',
     'etc/systemd/system/server-dashboard-admin-local-update.service',
     'etc/systemd/system/server-dashboard-admin-update-trigger.socket',
     'etc/systemd/system/server-dashboard-admin-update-trigger@.service',
@@ -1449,7 +1468,8 @@ managed = {
     'usr/local/sbin/spanish-empire-panel-fleet-receiver', 'usr/local/sbin/server-dashboard-docker-action.py',
     'usr/local/sbin/server-dashboard-docker-updates.py', 'usr/local/sbin/miura-panel-update',
     'usr/local/sbin/spanish-empire-panel-update',
-    'usr/local/sbin/server-dashboard-admin-update-trigger', 'usr/local/sbin/miura-panel-uninstall',
+    'usr/local/sbin/server-dashboard-admin-update-trigger', 'usr/local/sbin/server-dashboard-admin-fleet-trigger',
+    'usr/local/sbin/miura-panel-uninstall',
     'usr/local/sbin/uninstall-server-dashboard.sh',
 }
 data_roots = ('etc/spanish-empire-panel', 'var/lib/server-dashboard/preferences',
@@ -1656,6 +1676,7 @@ declare -A ALIASES=(
   [docker-action.py]=server-dashboard-docker-action.py [docker-updates.py]=server-dashboard-docker-updates.py
   [update.py]=miura-panel-update
   [admin-update-trigger.py]=server-dashboard-admin-update-trigger
+  [admin-fleet-trigger.py]=server-dashboard-admin-fleet-trigger
   [miura-uninstall.py]=miura-panel-uninstall
 )
 FLEET_GID=''
@@ -1993,6 +2014,112 @@ for unit_pair in "$TRIGGER_SOCKET:$TRIGGER_SOCKET_CONTENT" "$TRIGGER_SERVICE:$TR
   printf '%s\n' "$unit_content" > "$unit_path"
   chmod 0644 "$unit_path"
 done
+FLEET_CHECK_UNIT="$(root_path etc/systemd/system/server-dashboard-admin-fleet-check.service)"
+FLEET_CHECK_UNIT_CONTENT='[Unit]
+Description=Miura Panel fleet check from HTTPS administration
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=sep-admin
+Group=sep-admin
+SupplementaryGroups=server-dashboard-read server-dashboard-prefs
+WorkingDirectory=/var/www/server-dashboard
+ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-fleet.py check
+TimeoutStartSec=1800
+UMask=0077
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UnsetEnvironment=MIURA_ROOT_PREFIX
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+StateDirectory=spanish-empire-panel-admin
+StateDirectoryMode=0700'
+FLEET_UPDATE_UNIT="$(root_path etc/systemd/system/server-dashboard-admin-fleet-update.service)"
+FLEET_UPDATE_UNIT_CONTENT='[Unit]
+Description=Miura Panel fleet update from HTTPS administration
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=sep-admin
+Group=sep-admin
+SupplementaryGroups=server-dashboard-read server-dashboard-prefs
+WorkingDirectory=/var/www/server-dashboard
+ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-fleet.py update
+TimeoutStartSec=7200
+UMask=0077
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UnsetEnvironment=MIURA_ROOT_PREFIX
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+StateDirectory=spanish-empire-panel-admin
+StateDirectoryMode=0700'
+FLEET_TRIGGER_SOCKET="$(root_path etc/systemd/system/server-dashboard-admin-fleet-trigger.socket)"
+FLEET_TRIGGER_SOCKET_CONTENT='[Unit]
+Description=Miura Panel fleet trigger socket
+
+[Socket]
+ListenStream=/run/server-dashboard-admin-fleet-trigger/trigger.sock
+SocketUser=root
+SocketGroup=sep-admin
+SocketMode=0660
+DirectoryMode=0755
+Accept=yes
+MaxConnections=1
+RemoveOnStop=true
+
+[Install]
+WantedBy=multi-user.target'
+FLEET_TRIGGER_SERVICE="$(root_path 'etc/systemd/system/server-dashboard-admin-fleet-trigger@.service')"
+FLEET_TRIGGER_SERVICE_CONTENT='[Unit]
+Description=Miura Panel fixed fleet trigger helper
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/
+StandardInput=socket
+StandardOutput=socket
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin-fleet-trigger'
+for unit_pair in "$FLEET_CHECK_UNIT:$FLEET_CHECK_UNIT_CONTENT" \
+                 "$FLEET_UPDATE_UNIT:$FLEET_UPDATE_UNIT_CONTENT" \
+                 "$FLEET_TRIGGER_SOCKET:$FLEET_TRIGGER_SOCKET_CONTENT" \
+                 "$FLEET_TRIGGER_SERVICE:$FLEET_TRIGGER_SERVICE_CONTENT"; do
+  unit_path="${unit_pair%%:*}"
+  unit_content="${unit_pair#*:}"
+  if [[ -L "$unit_path" ]] || { [[ -e "$unit_path" ]] && [[ "$(cat "$unit_path")" != "$unit_content" ]]; }; then
+    fail 'El unit de flota contiene una colisión ajena'
+  fi
+  if [[ -e "$unit_path" ]]; then
+    expected_owner=0; [[ -z "$ROOT_PREFIX" ]] || expected_owner="$EUID"
+    [[ "$(stat -c '%u:%a:%h' "$unit_path")" == "$expected_owner:644:1" ]] ||
+      fail 'Ownership/modo del unit de flota cambió'
+  fi
+  printf '%s\n' "$unit_content" > "$unit_path"
+  chmod 0644 "$unit_path"
+done
 LEGACY_SUDOERS="$(root_path etc/sudoers.d/server-dashboard-admin-update)"
 LEGACY_SUDOERS_LINE='sep-admin ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block server-dashboard-admin-local-update.service'
 if [[ -e "$LEGACY_SUDOERS" || -L "$LEGACY_SUDOERS" ]]; then
@@ -2113,10 +2240,13 @@ PYDOCKERSTATUS
         -s /etc/spanish-empire-panel/admin.crt && -s /etc/spanish-empire-panel/admin.key ]]; then
     systemctl enable server-dashboard-admin-update-trigger.socket
     systemctl restart server-dashboard-admin-update-trigger.socket
+    systemctl enable server-dashboard-admin-fleet-trigger.socket
+    systemctl restart server-dashboard-admin-fleet-trigger.socket
     systemctl enable --now server-dashboard-admin.service
     systemctl restart server-dashboard-admin.service
   else
     systemctl disable --now server-dashboard-admin-update-trigger.socket >/dev/null 2>&1 || true
+    systemctl disable --now server-dashboard-admin-fleet-trigger.socket >/dev/null 2>&1 || true
     systemctl disable --now server-dashboard-admin.service >/dev/null 2>&1 || true
   fi
 elif [[ -n "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
@@ -2136,8 +2266,10 @@ elif [[ -n "$ROOT_PREFIX" ]] && command -v systemctl >/dev/null; then
         -s "$(root_path etc/spanish-empire-panel/admin.key)" ]]; then
     systemctl --root="$ROOT_PREFIX" enable server-dashboard-admin.service >/dev/null
     systemctl --root="$ROOT_PREFIX" enable server-dashboard-admin-update-trigger.socket >/dev/null
+    systemctl --root="$ROOT_PREFIX" enable server-dashboard-admin-fleet-trigger.socket >/dev/null
   else
     systemctl --root="$ROOT_PREFIX" disable server-dashboard-admin-update-trigger.socket >/dev/null 2>&1 || true
+    systemctl --root="$ROOT_PREFIX" disable server-dashboard-admin-fleet-trigger.socket >/dev/null 2>&1 || true
     systemctl --root="$ROOT_PREFIX" disable server-dashboard-admin.service >/dev/null 2>&1 || true
   fi
 fi

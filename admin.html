@@ -96,9 +96,9 @@ body.miura-docker-view #dockerRemoto{margin-top:15px}
 <div class="row"><label>Equipo guardado <select id="savedHost" style="background:#0c1420;color:#fff;padding:10px;border:1px solid #48617c;max-width:350px"><option value="">Elegir equipo guardado…</option></select></label><button id="useSaved" type="button">Usar equipo</button></div>
 <form id="scanForm" class="row"><input id="targetName" placeholder="Nombre del equipo" required maxlength="64"><input id="targetHost" placeholder="IP o DNS SSH" required><label>Puerto SSH <input id="targetPort" type="number" min="1" max="65535" value="22" required></label><button>Consultar huella SSH</button></form>
 <div id="sshNotice" class="status hidden" role="status" aria-live="polite"></div><div id="fingerprintBlock" class="hidden"><p class="status alert">Antes de autorizar, <strong>compara esta huella</strong> con la obtenida directamente en la consola SSH del destino. No aceptes una huella no verificada. <strong>Válida durante 5 minutos.</strong></p><div class="row"><div id="fingerprint" class="code grow"></div><button id="copyFingerprint" type="button">Copiar huella</button></div><p>Comando que debes ejecutar en el destino para verificar:</p><div class="row"><div id="verifyCommand" class="code grow">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256</div><button id="copyVerifyCommand" type="button">Copiar comando</button></div><label><input id="verified" type="checkbox"> He comprobado personalmente que ambas huellas coinciden.</label><div class="row"><button id="addTarget" type="button" class="gold" disabled>Autorizar y añadir</button></div></div></section>
-<section class="card"><h2 class="miura-section-title">Actualizaciones de Miura Panel <button class="miura-question" type="button" aria-expanded="false" aria-controls="miura-help-actualizaciones" aria-label="Mostrar ayuda sobre Actualizaciones de Miura Panel" title="¿Qué hace esta sección?">?</button></h2><div id="miura-help-actualizaciones" class="miura-hint" hidden>La comprobación y actualización conjunta de flota y el cambio de rol principal se gestionan desde consola en esta versión. La actualización de este panel puede lanzarse desde aquí o por consola. Hazlo en una ventana de mantenimiento y recuerda que las actualizaciones no equivalen a una copia completa del sistema. <a href="https://miura.srtgateway.ovh/help/#actualizaciones" target="_blank" rel="noopener noreferrer">Ver instrucciones completas ↗</a></div><p>Desde la web puedes actualizar solo este panel. La comprobación y actualización conjunta de flota y el cambio de rol principal se gestionan desde consola en esta versión.</p>
-<div class="row"><button id="checkAll" disabled title="Usa en consola con tu usuario normal: miura-panel-fleet check">Comprobar todos</button><button id="updateAll" class="gold" disabled title="Usa en consola con tu usuario normal: miura-panel-fleet update">Actualizar todos</button><button id="updateLocal">Actualizar solo este panel</button></div>
-<p class="muted" id="fleetWebDisabledNote">«Comprobar todos», «Actualizar todos» y el cambio de rol principal se hacen por consola (usuario normal, sin <code>sudo</code>): <code>miura-panel-fleet check</code> y <code>miura-panel-fleet update</code>. La actualización de este panel sí sigue disponible aquí y por consola con <code>sudo miura-panel-update</code>. Los destinos dados de alta aquí por web se gestionan en el estado de administración; la CLI por usuario usa su propia lista (ver README, sección de flota SSH).</p>
+<section class="card"><h2 class="miura-section-title">Actualizaciones de Miura Panel <button class="miura-question" type="button" aria-expanded="false" aria-controls="miura-help-actualizaciones" aria-label="Mostrar ayuda sobre Actualizaciones de Miura Panel" title="¿Qué hace esta sección?">?</button></h2><div id="miura-help-actualizaciones" class="miura-hint" hidden>«Comprobar todos» y «Actualizar todos» actúan sobre la lista web de equipos autorizados de esta página (estado de <code>sep-admin</code>), no sobre la lista personal de la CLI (<code>~/.config/spanish-empire-panel/fleet.json</code>). «Actualizar todos» requiere que este panel sea principal; el cambio de rol se hace en consola con <code>sudo miura-panel-fleet primary</code> o <code>sudo miura-panel-fleet secondary</code>. Comprueba primero todos los destinos y solo actualiza si están accesibles; al final actualiza este panel si tiene versión pendiente. Ambas acciones se ejecutan mediante un socket local fijo con verificación de peer (<code>SO_PEERCRED</code>) y órdenes fijas que arrancan unidades del sistema como <code>sep-admin</code>, sin <code>sudo</code> y sin cambiar permisos del servicio web. Hazlo en una ventana de mantenimiento y recuerda que las actualizaciones no equivalen a una copia completa del sistema. <a href="https://miura.srtgateway.ovh/help/#actualizaciones" target="_blank" rel="noopener noreferrer">Ver instrucciones completas ↗</a></div><p>Desde la web puedes comprobar o actualizar los equipos de la lista web y actualizar solo este panel. El cambio de rol principal se gestiona desde consola.</p>
+<div class="row"><button id="checkAll">Comprobar todos</button><button id="updateAll" class="gold">Actualizar todos</button><button id="updateLocal">Actualizar solo este panel</button></div>
+<p class="muted" id="fleetWebDisabledNote">«Comprobar todos» y «Actualizar todos» actúan sobre la lista web de equipos autorizados de esta página (estado de <code>sep-admin</code>), no sobre la lista personal de la CLI (<code>~/.config/spanish-empire-panel/fleet.json</code>); la CLI por usuario usa <code>miura-panel-fleet check</code> / <code>miura-panel-fleet update</code> con su propia lista. «Actualizar todos» requiere que este panel sea principal y el cambio de rol se sigue haciendo en consola con <code>sudo miura-panel-fleet primary</code> o <code>sudo miura-panel-fleet secondary</code>; comprueba primero todos los destinos, solo actualiza si están accesibles y al final actualiza este panel si tiene versión pendiente. Ambas acciones usan un socket local fijo con verificación de peer (<code>SO_PEERCRED</code>) y órdenes fijas que arrancan unidades del sistema como <code>sep-admin</code>, sin <code>sudo</code> y sin cambiar permisos del servicio web. La actualización de este panel sigue disponible aquí y por consola con <code>sudo miura-panel-update</code>.</p>
 <div id="batchNotice" class="status hidden" role="status" aria-live="polite"></div>
 <div id="fleetProgress" class="hidden" aria-label="Progreso de servidores">
   <div id="fleetHeader"><div><strong id="jobHeading">Estado de servidores</strong><div class="muted" id="jobSubtitle"></div></div><div id="progressPercent" aria-live="off">0 %</div></div>
@@ -149,7 +149,7 @@ body.miura-docker-view #dockerRemoto{margin-top:15px}
 </section>
 <section class="card"><h2 class="miura-section-title">HTTPS y certificados <button class="miura-question" type="button" aria-expanded="false" aria-controls="miura-help-https" aria-label="Mostrar ayuda sobre HTTPS y certificados" title="¿Qué hace esta sección?">?</button></h2><div id="miura-help-https" class="miura-hint" hidden>La administración requiere HTTPS y estar autenticado. Se configura desde la terminal con «sudo miura-panel-admin-setup». Los certificados locales pueden mostrar advertencias en el navegador. Añadir una URL https:// a un favorito NO activa HTTPS en ese equipo. No publiques la administración directamente en Internet. <a href="https://miura.srtgateway.ovh/help/#https" target="_blank" rel="noopener noreferrer">Ver instrucciones completas ↗</a></div><p>Certificado actual: <span id="certCurrent"></span>.</p><p>Los certificados locales, Let's Encrypt o propios se configuran desde la consola del servidor mediante <code>sudo miura-panel-admin-setup</code>. Por seguridad, la clave privada TLS no se muestra ni se descarga desde la web. Si olvidaste la contraseña y no tienes SMTP, recupera desde SSH mediante <code>sudo miura-panel-admin-setup --recover</code>.</p><p class="muted">No expongas la administración directamente a Internet. Mantén una red fiable, un firewall adecuado y las versiones actualizadas.</p></section></main>
 <script>
-let csrf='',state=null,pendingScan=null;
+let csrf='',state=null,pendingScan=null,isPrincipal=false;
 const $=q=>document.querySelector(q), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function note(message,bad=false){const el=$('#notice');el.classList.remove('hidden');el.textContent=message;el.style.borderColor=bad?'#d25252':'#4d9bea'}
 function sshNote(message,bad=false){const box=$('#sshNotice');box.classList.remove('hidden');box.textContent=message;box.style.borderColor=bad?'#d25252':'#4d9bea'}
@@ -157,8 +157,8 @@ async function copyText(id){try{await navigator.clipboard.writeText($(id).textCo
 $('#copyFingerprint').onclick=()=>copyText('#fingerprint');
 $('#copyVerifyCommand').onclick=()=>copyText('#verifyCommand');
 async function api(path,data){let r=await fetch('/api/admin/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-SEP-CSRF':csrf},body:JSON.stringify(data||{}),cache:'no-store'});let j=await r.json().catch(()=>({}));if(!r.ok||j.ok===false)throw Error(j.error||'HTTP '+r.status);return j}
-async function load(){let r=await fetch('/api/admin/state',{cache:'no-store'});if(r.status===401){location.replace('/login');return}let j=await r.json();if(!r.ok)throw Error(j.error||'Fallo de autenticación');state=j;csrf=j.csrf;$('#principalRole').innerHTML=j.principal?'<strong class="principal">★ Principal activo</strong>':'<span class="muted">Este servidor no es el principal.</span>';
-$('#setPrincipal').disabled=true;$('#unsetPrincipal').disabled=true;$('#updateAll').disabled=true;
+async function load(){let r=await fetch('/api/admin/state',{cache:'no-store'});if(r.status===401){location.replace('/login');return}let j=await r.json();if(!r.ok)throw Error(j.error||'Fallo de autenticación');state=j;csrf=j.csrf;isPrincipal=!!j.principal;$('#principalRole').innerHTML=j.principal?'<strong class="principal">★ Principal activo</strong>':'<span class="muted">Este servidor no es el principal.</span>';
+$('#setPrincipal').disabled=true;$('#unsetPrincipal').disabled=true;
 updateRemoteDockerTargets(j);
 $('#targets').innerHTML=j.targets.length?j.targets.map(t=>`<div class="target"><div><b>${esc(t.name)}</b><div class="muted">${esc(t.host)}:${esc(t.port)} (SSH)</div></div><button class="danger removeTarget" data-host="${esc(t.host)}" data-port="${t.port}">Quitar</button></div>`).join(''):'<p class="muted">Aún no hay destinos SSH registrados.</p>';
 if(j.public_key)showKey(j.public_key);$('#adminAccountTrigger').textContent='👤 '+(j.account||'Cuenta');$('#accountEmail').value=j.account||'';$('#accountEmailConfirm').value='';$('#sessionHours').value=String(j.session_hours||12);
@@ -306,11 +306,13 @@ function renderHistory(history){
   }).join(''):'<p>Aún no hay operaciones registradas.</p>';
 }
 async function launch(mode){
-  if(mode==='check'||mode==='update-all'){batchNotice('Esta acción de flota por web está desactivada. Usa la consola con tu usuario normal: '+(mode==='check'?'miura-panel-fleet check':'miura-panel-fleet update'),'error');return;}
-  if(mode==='update-all'&&!confirm('¿Actualizar secuencialmente todos los equipos pendientes y, al final, este panel?'))return;
+  if(awaitingRun)return;
+  if(mode==='update-all'){
+    if(!isPrincipal){batchNotice('Actualizar todos requiere designar este panel como principal desde consola: sudo miura-panel-fleet primary','error');return}
+    if(!confirm('¿Actualizar los equipos de la lista web que tengan actualización pendiente y, al final, este panel? Solo se actualizará si todos los destinos están accesibles.'))return;
+  }
   if(mode==='update-local'&&!confirm('¿Actualizar solo este panel? Puede reiniciarse la web durante la instalación.'))return;
   if(mode==='update-all'||mode==='update-local')expectVersionChange=true;
-  if(awaitingRun)return;
   let btn=mode==='check'?'#checkAll':mode==='update-all'?'#updateAll':'#updateLocal';
   $(btn).disabled=true;
   if(mode==='update-local'){
@@ -331,7 +333,7 @@ async function launch(mode){
     $('#jobEvents').innerHTML='';
     batchNotice(mode==='check'?'Iniciando comprobación…':'Iniciando actualización…');
   }
-  try{await api(mode);await job()}
+  try{await api(mode,{});await job()}
   catch(e){awaitingRun=false;localLaunch=false;batchNotice(e.message,'error')}
   finally{await job()}
 }
@@ -376,8 +378,9 @@ async function job(){
     }
     const busy=awaitingRun||doc.state==='running'||doc.state==='local_pending'||localLaunch;
     nextJobDelay=busy?2500:30000;
-    $('#checkAll').disabled=true;
-    $('#updateAll').disabled=true;
+    $('#checkAll').disabled=busy;
+    $('#updateAll').disabled=busy||!isPrincipal;
+    $('#updateAll').title=isPrincipal?'':'Designa primero este panel como principal desde consola: sudo miura-panel-fleet primary';
     $('#updateLocal').disabled=busy;
   }catch(e){if(awaitingRun)batchNotice('No se ha podido consultar el progreso: '+e.message,'error')}
   finally{polling=false;clearTimeout(jobTimer);jobTimer=setTimeout(job,nextJobDelay)}

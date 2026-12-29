@@ -27,7 +27,7 @@ EXPECTED_PAYLOAD = {
     "admin-reset.html", "sep-logo.png", "collect.py", "live.py",
     "admin-web.py", "admin-setup.py", "admin-fleet.py", "fleet.py",
     "fleet-docker.py", "fleet-receiver.py", "docker-action.py",
-    "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py", "network_access.py", "upgrade_state.py",
+    "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py", "admin-fleet-trigger.py", "network_access.py", "upgrade_state.py",
 }
 # This is the v1.0.34 stable main commit, kept fixed so future main updates
 # cannot silently stop testing compatibility with already-installed panels.

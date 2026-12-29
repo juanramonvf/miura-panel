@@ -21,7 +21,7 @@ MARKER = b"__MIURA_PANEL_SOURCE_ARCHIVE_BELOW__\n"
 ALLOWED = {
     "version.json", "index.html", "admin.html", "admin-login.html", "admin-reset.html", "sep-logo.png",
     "collect.py", "live.py", "admin-web.py", "admin-setup.py", "admin-fleet.py", "fleet.py",
-    "fleet-docker.py", "fleet-receiver.py", "docker-action.py", "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py", "network_access.py", "upgrade_state.py",
+    "fleet-docker.py", "fleet-receiver.py", "docker-action.py", "docker-updates.py", "update.py", "miura-uninstall.py", "admin-update-trigger.py", "admin-fleet-trigger.py", "network_access.py", "upgrade_state.py",
 }
 
 
@@ -117,6 +117,10 @@ def test_demo_install(installer: pathlib.Path, version: str) -> None:
             fail("upgrade demo no conserva la versión objetivo")
         for unit in ("server-dashboard-web.service", "server-dashboard-collector.service",
                      "server-dashboard-collector.timer", "server-dashboard-admin.service",
+                     "server-dashboard-admin-fleet-check.service",
+                     "server-dashboard-admin-fleet-update.service",
+                     "server-dashboard-admin-fleet-trigger.socket",
+                     "server-dashboard-admin-fleet-trigger@.service",
                      "server-dashboard-admin-local-update.service",
                      "server-dashboard-admin-update-trigger.socket",
                      "server-dashboard-admin-update-trigger@.service",
@@ -131,6 +135,10 @@ def test_demo_install(installer: pathlib.Path, version: str) -> None:
         units = [str(prefix / "etc/systemd/system" / name) for name in (
             "server-dashboard-web.service", "server-dashboard-collector.service",
             "server-dashboard-collector.timer", "server-dashboard-admin.service",
+            "server-dashboard-admin-fleet-check.service",
+            "server-dashboard-admin-fleet-update.service",
+            "server-dashboard-admin-fleet-trigger.socket",
+            "server-dashboard-admin-fleet-trigger@.service",
             "server-dashboard-admin-local-update.service",
             "server-dashboard-admin-update-trigger.socket",
             "server-dashboard-admin-update-trigger@.service",
@@ -151,6 +159,26 @@ def test_demo_install(installer: pathlib.Path, version: str) -> None:
             fail("local update trigger helper is missing privilege restrictions")
         if "ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin-update-trigger\n" not in trigger_service:
             fail("local update helper command is not fixed")
+        fleet_check_unit = (prefix / "etc/systemd/system/server-dashboard-admin-fleet-check.service").read_text(encoding="utf-8")
+        fleet_update_unit = (prefix / "etc/systemd/system/server-dashboard-admin-fleet-update.service").read_text(encoding="utf-8")
+        fleet_trigger_socket = (prefix / "etc/systemd/system/server-dashboard-admin-fleet-trigger.socket").read_text(encoding="utf-8")
+        fleet_trigger_service = (prefix / "etc/systemd/system/server-dashboard-admin-fleet-trigger@.service").read_text(encoding="utf-8")
+        if ("ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-fleet.py check\n" not in fleet_check_unit or
+                "TimeoutStartSec=1800\n" not in fleet_check_unit or
+                "ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-fleet.py update\n" not in fleet_update_unit or
+                "TimeoutStartSec=7200\n" not in fleet_update_unit or
+                "User=sep-admin\n" not in fleet_check_unit or
+                "NoNewPrivileges=true\n" not in fleet_update_unit or
+                "RestrictSUIDSGID=true\n" not in fleet_update_unit):
+            fail("fleet batch services have an unexpected profile or command")
+        if ("SocketGroup=sep-admin\n" not in fleet_trigger_socket or
+                "SocketMode=0660\n" not in fleet_trigger_socket or
+                "ListenStream=/run/server-dashboard-admin-fleet-trigger/trigger.sock\n" not in fleet_trigger_socket):
+            fail("fleet trigger socket is not restricted to sep-admin")
+        if ("NoNewPrivileges=true\n" not in fleet_trigger_service or
+                "CapabilityBoundingSet=\n" not in fleet_trigger_service or
+                "ExecStart=/usr/bin/python3 /usr/local/sbin/server-dashboard-admin-fleet-trigger\n" not in fleet_trigger_service):
+            fail("fleet trigger helper missing privilege restrictions or fixed command")
         admin_unit = (prefix / "etc/systemd/system/server-dashboard-admin.service").read_text(encoding="utf-8")
         if "User=sep-admin\n" not in admin_unit or "Group=sep-admin\n" not in admin_unit:
             fail("administration unit does not run as the dedicated sep-admin account")

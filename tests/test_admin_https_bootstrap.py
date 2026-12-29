@@ -594,6 +594,10 @@ WantedBy=multi-user.target
             self.assertTrue(trigger_socket.is_file())
             self.assertIn("SocketGroup=sep-admin\n", trigger_socket.read_text(encoding="utf-8"))
             self.assertIn("SocketMode=0660\n", trigger_socket.read_text(encoding="utf-8"))
+            fleet_trigger_socket = prefix / "etc/systemd/system/server-dashboard-admin-fleet-trigger.socket"
+            self.assertTrue(fleet_trigger_socket.is_file())
+            self.assertIn("SocketGroup=sep-admin\n", fleet_trigger_socket.read_text(encoding="utf-8"))
+            self.assertIn("SocketMode=0660\n", fleet_trigger_socket.read_text(encoding="utf-8"))
             normalized = unit.read_text(encoding="utf-8")
             self.assertEqual(normalized, module.canonical_admin_unit())
             self.assertIn("ExecStart=/usr/bin/python3 /var/www/server-dashboard/admin-web.py\n", normalized)
@@ -611,6 +615,8 @@ WantedBy=multi-user.target
                 module.activate_admin("127.0.0.1", port)
                 trigger_link = prefix / "etc/systemd/system/multi-user.target.wants/server-dashboard-admin-update-trigger.socket"
                 self.assertTrue(trigger_link.is_symlink())
+                fleet_trigger_link = prefix / "etc/systemd/system/multi-user.target.wants/server-dashboard-admin-fleet-trigger.socket"
+                self.assertTrue(fleet_trigger_link.is_symlink())
                 self.assertFalse((prefix / ADMIN_ROOT / "admin-enabled").exists())
                 module.complete_activation()
                 self.assertTrue((prefix / ADMIN_ROOT / "admin-enabled").is_file())
@@ -680,6 +686,8 @@ WantedBy=multi-user.target
                 self.assertTrue(enabled_link.is_symlink())
                 trigger_link = prefix / "etc/systemd/system/multi-user.target.wants/server-dashboard-admin-update-trigger.socket"
                 self.assertTrue(trigger_link.is_symlink())
+                fleet_trigger_link = prefix / "etc/systemd/system/multi-user.target.wants/server-dashboard-admin-fleet-trigger.socket"
+                self.assertTrue(fleet_trigger_link.is_symlink())
                 self.assertFalse((prefix / ADMIN_ROOT / "admin-enabled").exists())
                 module.complete_activation()
                 self.assertTrue((prefix / ADMIN_ROOT / "admin-enabled").is_file())
@@ -970,6 +978,9 @@ WantedBy=multi-user.target
             self.assertIn(("/usr/bin/systemctl", "start", "server-dashboard-admin.service"), calls)
             self.assertIn(("/usr/bin/systemctl", "enable", "server-dashboard-admin-update-trigger.socket"), calls)
             self.assertIn(("/usr/bin/systemctl", "restart", "server-dashboard-admin-update-trigger.socket"), calls)
+            self.assertIn(("/usr/bin/systemctl", "enable", "server-dashboard-admin-fleet-trigger.socket"), calls)
+            self.assertIn(("/usr/bin/systemctl", "restart", "server-dashboard-admin-fleet-trigger.socket"), calls)
+            self.assertIn(("/usr/bin/systemctl", "disable", "--now", "server-dashboard-admin-fleet-trigger.socket"), calls)
             self.assertIn(("/usr/bin/systemctl", "disable", "--now", "server-dashboard-admin.service"), calls)
             for name in ("admin.json", "admin.crt", "admin.key", "admin-enabled"):
                 self.assertFalse((prefix / ADMIN_ROOT / name).exists(), name)

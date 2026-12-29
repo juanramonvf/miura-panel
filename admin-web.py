@@ -147,6 +147,10 @@ scans={}
 lock=threading.RLock()
 update_check_lock=threading.Lock()
 last_job_launch=[0.0]
+FLEET_TRIGGER_SOCKET='/run/server-dashboard-admin-fleet-trigger/trigger.sock'
+FLEET_ACTION_REQUESTS={'check':b'CHECK\n','update-all':b'UPDATE\n'}
+FLEET_LAUNCH_COOLDOWN=10
+last_fleet_launch=[0.0]
 RESET_RATE=collections.defaultdict(list)
 # Solo equipos SSH previamente vinculados y con huella conocida, sin sondeos arbitrarios.
 VERSION_SCAN={'state':'idle','items':{},'hosts':[],'at':0.0}
@@ -503,6 +507,23 @@ def trigger_local_update():
         raise ValueError('No se pudo iniciar la actualización local')
 
 
+def trigger_fleet_action(action):
+    """Ask the fixed root-owned socket helper to start one allowlisted fleet unit."""
+    if action not in FLEET_ACTION_REQUESTS:
+        raise ValueError('Acción de flota no permitida')
+    try:
+        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+            client.settimeout(5)
+            client.connect(FLEET_TRIGGER_SOCKET)
+            client.sendall(FLEET_ACTION_REQUESTS[action])
+            client.shutdown(socket.SHUT_WR)
+            response=client.recv(32)
+    except OSError as exc:
+        raise ValueError('No se pudo contactar con el servicio local de flota') from exc
+    if response != b'OK\n':
+        raise ValueError('No se pudo iniciar la operación de flota')
+
+
 class Handler(live.Handler):
     def _test_update_fixture(self, route):
         """Opt-in read-only fixture endpoint; absent from production by default."""
@@ -688,7 +709,29 @@ class Handler(live.Handler):
             with lock:
                 try:job=json.loads(fleet.JOB.read_text(encoding='utf-8'))
                 except (ValueError,OSError):job={'state':'idle'}
+                if not isinstance(job,dict):job={'state':'idle'}
                 local_unit=status_of_unit('server-dashboard-admin-local-update.service')
+                if isinstance(job,dict) and job.get('state')=='running':
+                    try:
+                        in_progress=fleet.job_in_progress()
+                    except OSError:
+                        in_progress=True
+                    if not in_progress:
+                        items=job.get('items')
+                        if isinstance(items,list):
+                            for item in items:
+                                if isinstance(item,dict) and item.get('state') in ('queued','checking','updating','verifying'):
+                                    item['state']='error'
+                                    item['message']='La operación se interrumpió antes de finalizar'
+                        previous_phase=job.get('phase')
+                        job.update(state='error',phase='finished',finished=int(time.time()),
+                                   failed_phase=previous_phase,
+                                   message='La operación de flota se interrumpió antes de finalizar')
+                        try:
+                            fleet.add_event(job,job['message'],level='error')
+                            fleet.save_history(job)
+                        except OSError:
+                            pass
                 if job.get('state')=='local_pending':
                     try: actual=json.loads((WEB/'version.json').read_text())['version']
                     except (ValueError,OSError,KeyError):actual=''
@@ -1008,8 +1051,16 @@ class Handler(live.Handler):
                 fleet.write_targets(new)
                 result={'targets':new,'note':'La clave remota no se revoca automáticamente'}
             elif action in ('check','update-all'):
-                command='miura-panel-fleet check' if action=='check' else 'miura-panel-fleet update'
-                raise ValueError('La acción de flota desde la web no está disponible. Usa en consola con tu usuario normal: '+command)
+                if action=='update-all' and not role():
+                    raise ValueError('Este panel no está designado como principal. Usa en consola: sudo miura-panel-fleet primary')
+                with lock:
+                    if time.monotonic()-last_fleet_launch[0]<FLEET_LAUNCH_COOLDOWN:
+                        raise ValueError('Ya se ha solicitado otra operación de flota; espera unos segundos')
+                    if fleet.job_in_progress():
+                        raise ValueError('Ya hay una operación de flota en curso')
+                    trigger_fleet_action(action)
+                    last_fleet_launch[0]=time.monotonic()
+                result={'started':action}
             elif action=='update-local':
                 units={'update-local':'server-dashboard-admin-local-update.service'}
                 with lock:
